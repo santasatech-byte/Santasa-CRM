@@ -1,0 +1,1164 @@
+// ============================================================================
+// Santasa CRM — Super Admin Reports Generator & Unified Control Center
+// Owns:
+//   (1) Daily / Weekly / Monthly Report Generator across SSM, SHH, SMH, EDC
+//       with Incoming, Outgoing, Missed Calls, Followup Stage, Followups Taken,
+//       Numbers Needing Attention (1-click Dial, Personal WhatsApp, Open Lead),
+//       Export CSV, and Print.
+//   (2) Single-Screen Unified Admin Control Center (Reports, Calls w/ audio,
+//       Leads, Followups, Reminders, Call Recordings) across all 4 hospitals.
+// ============================================================================
+import { supabase } from "./supabase.js";
+
+export const HOSPITAL_CODES = ["SSM", "SHH", "SMH", "EDC"];
+
+export const HOSPITALS = {
+  SSM: {
+    code: "SSM",
+    id: "hosp-ssm-c13526e4",
+    name: "SSM Hospital",
+    city: "Bangalore",
+    badgeClass: "ssm",
+    color: "#0891b2",
+  },
+  SHH: {
+    code: "SHH",
+    id: "hosp-shh-fd72cfcc",
+    name: "Santasa Hassan Hospital",
+    city: "Hassan",
+    badgeClass: "shh",
+    color: "#0d9488",
+  },
+  SMH: {
+    code: "SMH",
+    id: "hosp-smh-42546563",
+    name: "Santasa Mysore Hospital",
+    city: "Mysore",
+    badgeClass: "smh",
+    color: "#6366f1",
+  },
+  EDC: {
+    code: "EDC",
+    id: "hosp-edc-7a8b9c0d",
+    name: "Expert Diagnostic Center",
+    city: "Bangalore",
+    badgeClass: "edc",
+    color: "#d97706",
+  },
+};
+
+const _callbacks = {
+  onOpenLead: null,
+  onOpenLeadCreate: null,
+  onToast: null,
+  getCurrentUser: null,
+};
+
+const _state = {
+  data: {
+    leads: [],
+    calls: [],
+    followups: [],
+    reminders: [],
+    staff: [],
+    loadedAt: null,
+  },
+  loading: false,
+  reportPeriod: "daily", // daily | weekly | monthly
+  reportScope: "ALL", // ALL | SSM | SHH | SMH | EDC
+  unifiedTab: "reports", // reports | calls | leads | followups | reminders | recordings
+  unifiedScope: "ALL",
+  unifiedSearch: "",
+  callDirectionFilter: "ALL",
+  callStatusFilter: "ALL",
+  leadStatusFilter: "ALL",
+  reminderStatusFilter: "ALL",
+};
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+function escapeHtml(str) {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function notify(msg, type = "info") {
+  if (typeof _callbacks.onToast === "function") {
+    _callbacks.onToast(msg, type);
+  } else if (typeof window !== "undefined" && typeof window.showToast === "function") {
+    window.showToast(msg, type);
+  } else {
+    console.log(`[AdminReports:${type}]`, msg);
+  }
+}
+
+export function resolveHospitalCode(row) {
+  if (!row) return "SSM";
+  const code = (row.hospital_code || "").toUpperCase().trim();
+  if (HOSPITALS[code]) return code;
+
+  const hid = (row.hospital_id || "").toLowerCase();
+  if (hid.includes("edc") || hid === HOSPITALS.EDC.id) return "EDC";
+  if (hid.includes("shh") || hid === HOSPITALS.SHH.id) return "SHH";
+  if (hid.includes("smh") || hid === HOSPITALS.SMH.id) return "SMH";
+  if (hid.includes("ssm") || hid === HOSPITALS.SSM.id) return "SSM";
+  return "SSM";
+}
+
+export function getHospitalMeta(codeOrRow) {
+  const code = typeof codeOrRow === "string" ? codeOrRow.toUpperCase() : resolveHospitalCode(codeOrRow);
+  return HOSPITALS[code] || HOSPITALS.SSM;
+}
+
+function core10Phone(phone) {
+  const digits = String(phone || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function formatDateTime(dStr) {
+  if (!dStr) return "—";
+  const d = new Date(dStr);
+  if (Number.isNaN(d.getTime())) return String(dStr);
+  return d.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function isCallbackStatus(status) {
+  const s = (status || "").toLowerCase();
+  return s.includes("callback") || s === "completed";
+}
+
+function isPendingMissedCall(status) {
+  const s = (status || "").toLowerCase();
+  if (!s || s.includes("callback") || s.includes("done") || s === "completed") return false;
+  return s.includes("miss") || s.includes("not answered") || s.includes("reject");
+}
+
+function isFollowupStageLead(lead) {
+  const s = (lead?.lead_status || "").toLowerCase();
+  return s.includes("follow") || s.includes("appointment");
+}
+
+function isIncomingCall(call) {
+  return (call?.direction || "").toLowerCase().includes("in");
+}
+
+function isOutgoingCall(call) {
+  return (call?.direction || "").toLowerCase().includes("out");
+}
+
+function getPeriodBounds(period = "daily", referenceDate = new Date()) {
+  const ref = new Date(referenceDate);
+  const end = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), 23, 59, 59, 999);
+  let start;
+  if (period === "weekly") {
+    start = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - 6, 0, 0, 0, 0);
+  } else if (period === "monthly") {
+    start = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - 29, 0, 0, 0, 0);
+  } else {
+    start = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), 0, 0, 0, 0);
+  }
+  return {
+    startDate: start,
+    endDate: end,
+    startIso: start.toISOString(),
+    endIso: end.toISOString(),
+  };
+}
+
+function inRange(dateStr, startMs, endMs) {
+  if (!dateStr) return false;
+  const ms = new Date(dateStr).getTime();
+  return !Number.isNaN(ms) && ms >= startMs && ms <= endMs;
+}
+
+function dialNumber(phone) {
+  const clean = String(phone || "").trim();
+  if (!clean) {
+    notify("No phone number available to dial.", "error");
+    return;
+  }
+  window.open(`tel:${clean}`, "_self");
+}
+
+function triggerWhatsApp(item) {
+  const phone = item.phone || item.primary_phone || item.phone_number || "";
+  const patientName = item.patientName || item.patient_name || "Patient";
+  const hospitalCode = item.hospitalCode || resolveHospitalCode(item);
+  const leadId = item.leadId || item.lead_id || null;
+  const reminderType = item.type || item.reminder_type || "followup";
+
+  if (typeof window !== "undefined" && window.SantasaReminders?.openWhatsAppModal) {
+    window.SantasaReminders.openWhatsAppModal({
+      phone,
+      patientName,
+      hospitalCode,
+      leadId,
+      reminderType,
+      dueAt: item.dueAt || item.due_at || null,
+      id: leadId,
+      lead_id: leadId,
+      patient_name: patientName,
+      primary_phone: phone,
+      phone_number: phone,
+      hospital_code: hospitalCode,
+      reminder_type: reminderType,
+    });
+    return;
+  }
+
+  const digits = core10Phone(phone);
+  if (!digits) {
+    notify("No valid phone number for WhatsApp.", "error");
+    return;
+  }
+  const meta = getHospitalMeta(hospitalCode);
+  const msg = encodeURIComponent(
+    `Dear ${patientName},\n\nGreetings from ${meta.name}, ${meta.city}! We noticed your recent inquiry and wanted to follow up with you.\n\nWarm regards,\n${meta.name} Patient Care`
+  );
+  window.open(`https://wa.me/91${digits}?text=${msg}`, "_blank", "noopener");
+}
+
+function triggerOpenLead(item) {
+  const leadId = item.leadId || item.lead_id || item.id;
+  const phone = item.phone || item.primary_phone || item.phone_number || "";
+  if (leadId) {
+    if (typeof _callbacks.onOpenLead === "function") {
+      _callbacks.onOpenLead(leadId);
+      return;
+    }
+    if (typeof window !== "undefined" && typeof window.openUpdateClientLead === "function") {
+      window.openUpdateClientLead(leadId);
+      return;
+    }
+  }
+  if (phone) {
+    if (typeof _callbacks.onOpenLeadCreate === "function") {
+      _callbacks.onOpenLeadCreate(phone, "inbound");
+      return;
+    }
+    if (typeof window !== "undefined" && typeof window.openLeadCreateWithPhone === "function") {
+      window.openLeadCreateWithPhone(phone, "inbound");
+      return;
+    }
+  }
+  notify("No linked lead found for this record.", "info");
+}
+
+// ── Styles (injected once) ───────────────────────────────────────────────────
+function injectStyles() {
+  if (typeof document === "undefined" || document.getElementById("santasa-admin-reports-styles")) return;
+  const style = document.createElement("style");
+  style.id = "santasa-admin-reports-styles";
+  style.textContent = `
+    .sar-wrap { display: flex; flex-direction: column; gap: 1rem; }
+    .sar-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 0.85rem 1.1rem; }
+    .sar-btn-group { display: inline-flex; flex-wrap: wrap; gap: 0.35rem; background: #f1f5f9; padding: 0.25rem; border-radius: 8px; }
+    .sar-tab-btn { border: none; background: transparent; color: #475569; font-size: 12.5px; font-weight: 600; padding: 0.42rem 0.85rem; border-radius: 6px; cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 0.35rem; }
+    .sar-tab-btn:hover { color: #0f172a; background: rgba(255,255,255,0.6); }
+    .sar-tab-btn.active { background: #0d9488; color: #fff; box-shadow: 0 1px 3px rgba(13,148,136,0.25); }
+    .sar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .sar-btn { border: 1px solid #cbd5e1; background: #fff; color: #1e293b; font-size: 12px; font-weight: 600; padding: 0.42rem 0.75rem; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; transition: all 0.15s ease; }
+    .sar-btn:hover { background: #f8fafc; border-color: #94a3b8; }
+    .sar-btn-primary { background: #0d9488; color: #fff; border-color: #0d9488; }
+    .sar-btn-primary:hover { background: #0f766e; }
+    .sar-btn-wa { background: #16a34a; color: #fff; border-color: #16a34a; }
+    .sar-btn-wa:hover { background: #15803d; }
+    .sar-btn-dial { background: #0284c7; color: #fff; border-color: #0284c7; }
+    .sar-btn-dial:hover { background: #0369a1; }
+    .sar-btn-sm { padding: 0.28rem 0.55rem; font-size: 11.5px; border-radius: 5px; }
+    .sar-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 0.75rem; }
+    .sar-kpi-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.9rem 1rem; border-left: 4px solid #0d9488; }
+    .sar-kpi-card.in { border-left-color: #0284c7; }
+    .sar-kpi-card.out { border-left-color: #6366f1; }
+    .sar-kpi-card.miss { border-left-color: #dc2626; }
+    .sar-kpi-card.fup { border-left-color: #d97706; }
+    .sar-kpi-card.done { border-left-color: #16a34a; }
+    .sar-kpi-label { font-size: 11.5px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; }
+    .sar-kpi-val { font-size: 1.55rem; font-weight: 800; color: #0f172a; margin-top: 0.2rem; }
+    .sar-kpi-sub { font-size: 11px; color: #64748b; margin-top: 0.15rem; }
+    .tenant-pill.edc { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+    .sar-badge-count { background: rgba(255,255,255,0.22); padding: 1px 6px; border-radius: 999px; font-size: 11px; }
+    .sar-tab-btn:not(.active) .sar-badge-count { background: #e2e8f0; color: #334155; }
+    .sar-attention-empty { text-align: center; padding: 1.5rem; color: #16a34a; font-weight: 600; font-size: 13px; }
+  `;
+  document.head.appendChild(style);
+}
+
+// ── Data Fetching & Caching ──────────────────────────────────────────────────
+export function setAdminData(partial = {}) {
+  if (Array.isArray(partial.leads)) _state.data.leads = partial.leads;
+  if (Array.isArray(partial.calls)) _state.data.calls = partial.calls;
+  if (Array.isArray(partial.followups)) _state.data.followups = partial.followups;
+  if (Array.isArray(partial.reminders)) _state.data.reminders = partial.reminders;
+  if (Array.isArray(partial.staff)) _state.data.staff = partial.staff;
+  _state.data.loadedAt = new Date().toISOString();
+}
+
+export async function fetchAdminControlCenterData({ force = false } = {}) {
+  if (!force && _state.data.loadedAt && _state.data.calls.length + _state.data.leads.length > 0) {
+    return _state.data;
+  }
+
+  _state.loading = true;
+  try {
+    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes] = await Promise.allSettled([
+      supabase.from("leads").select("*").order("created_at", { ascending: false }).limit(2000),
+      supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(2000),
+      supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)").order("scheduled_at", { ascending: false }).limit(1000),
+      supabase.from("reminders").select("*").order("created_at", { ascending: false }).limit(1000),
+      supabase.from("profiles").select("*").order("full_name", { ascending: true }),
+    ]);
+
+    if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
+      _state.data.leads = leadsRes.value.data;
+    }
+    if (callsRes.status === "fulfilled" && !callsRes.value.error && Array.isArray(callsRes.value.data)) {
+      _state.data.calls = callsRes.value.data;
+    }
+    if (followupsRes.status === "fulfilled" && !followupsRes.value.error && Array.isArray(followupsRes.value.data)) {
+      _state.data.followups = followupsRes.value.data;
+    }
+    if (remindersRes.status === "fulfilled" && !remindersRes.value.error && Array.isArray(remindersRes.value.data)) {
+      _state.data.reminders = remindersRes.value.data;
+    }
+    if (staffRes.status === "fulfilled" && !staffRes.value.error && Array.isArray(staffRes.value.data)) {
+      _state.data.staff = staffRes.value.data;
+    }
+    _state.data.loadedAt = new Date().toISOString();
+  } catch (err) {
+    console.warn("fetchAdminControlCenterData error:", err);
+  } finally {
+    _state.loading = false;
+  }
+  return _state.data;
+}
+
+// ── Report Computation ───────────────────────────────────────────────────────
+export function computeHospitalReport({
+  period = "daily",
+  scope = "ALL",
+  referenceDate = new Date(),
+  data = _state.data,
+} = {}) {
+  const { startDate, endDate, startIso, endIso } = getPeriodBounds(period, referenceDate);
+  const startMs = startDate.getTime();
+  const endMs = endDate.getTime();
+  const nowMs = Date.now();
+
+  const leads = Array.isArray(data?.leads) ? data.leads : [];
+  const calls = Array.isArray(data?.calls) ? data.calls : [];
+  const followups = Array.isArray(data?.followups) ? data.followups : [];
+  const reminders = Array.isArray(data?.reminders) ? data.reminders : [];
+
+  const targetCodes = scope && scope !== "ALL" && HOSPITALS[scope] ? [scope] : HOSPITAL_CODES;
+
+  const byHospital = targetCodes.map((code) => {
+    const meta = HOSPITALS[code];
+    const hCalls = calls.filter(
+      (c) => resolveHospitalCode(c) === code && inRange(c.started_at || c.created_at, startMs, endMs)
+    );
+    const hLeads = leads.filter((l) => resolveHospitalCode(l) === code);
+    const hPeriodLeads = hLeads.filter((l) => inRange(l.created_at, startMs, endMs));
+    const hFollowups = followups.filter((f) => resolveHospitalCode(f) === code);
+    const hReminders = reminders.filter((r) => resolveHospitalCode(r) === code);
+
+    const incoming = hCalls.filter(isIncomingCall).length;
+    const outgoing = hCalls.filter(isOutgoingCall).length;
+    const missedCalls = hCalls.filter((c) => isPendingMissedCall(c.status)).length;
+
+    const followupStageLeads = hLeads.filter(isFollowupStageLead).length;
+    const pendingFollowupReminders = hReminders.filter(
+      (r) => r.status === "pending" && (r.reminder_type === "followup" || r.reminder_type === "appointment")
+    ).length;
+    const followupStageCount = Math.max(followupStageLeads, pendingFollowupReminders);
+
+    const callbackCallsTaken = hCalls.filter((c) => isCallbackStatus(c.status)).length;
+    const completedRemindersTaken = hReminders.filter(
+      (r) =>
+        r.status === "completed" &&
+        inRange(r.completed_at || r.updated_at || r.created_at, startMs, endMs)
+    ).length;
+    const followupsTaken = callbackCallsTaken + completedRemindersTaken;
+
+    return {
+      code,
+      name: meta.name,
+      city: meta.city,
+      badgeClass: meta.badgeClass,
+      totalCalls: hCalls.length,
+      incoming,
+      outgoing,
+      missedCalls,
+      newLeads: hPeriodLeads.length,
+      followupStageCount,
+      followupStageLeads,
+      pendingFollowupReminders,
+      followupsTaken,
+      callbackCallsTaken,
+      completedRemindersTaken,
+      totalFollowupsLogged: hFollowups.filter((f) => inRange(f.created_at || f.scheduled_at, startMs, endMs)).length,
+    };
+  });
+
+  const totals = byHospital.reduce(
+    (acc, row) => {
+      acc.totalCalls += row.totalCalls;
+      acc.incoming += row.incoming;
+      acc.outgoing += row.outgoing;
+      acc.missedCalls += row.missedCalls;
+      acc.newLeads += row.newLeads;
+      acc.followupStageCount += row.followupStageCount;
+      acc.followupsTaken += row.followupsTaken;
+      return acc;
+    },
+    {
+      totalCalls: 0,
+      incoming: 0,
+      outgoing: 0,
+      missedCalls: 0,
+      newLeads: 0,
+      followupStageCount: 0,
+      followupsTaken: 0,
+    }
+  );
+
+  // Build Numbers Needing Attention (unresolved Missed Calls + overdue Followups)
+  const attentionMap = new Map();
+  const leadByPhone = new Map();
+  leads.forEach((l) => {
+    const p = core10Phone(l.primary_phone || l.normalized_phone);
+    if (p && !leadByPhone.has(p)) leadByPhone.set(p, l);
+  });
+
+  const addAttention = (entry) => {
+    if (!targetCodes.includes(entry.hospitalCode)) return;
+    const key = `${entry.hospitalCode}:${core10Phone(entry.phone) || entry.id}:${entry.category}`;
+    if (!attentionMap.has(key)) {
+      attentionMap.set(key, entry);
+    }
+  };
+
+  // 1. Unresolved Missed Calls from calls table
+  calls.forEach((c) => {
+    if (!isPendingMissedCall(c.status)) return;
+    const hCode = resolveHospitalCode(c);
+    const phone = c.phone_number || c.normalized_phone || "";
+    const linkedLead = leadByPhone.get(core10Phone(phone));
+    addAttention({
+      id: `call-${c.id}`,
+      category: "Missed Call",
+      hospitalCode: hCode,
+      phone,
+      patientName: c.patient_name || linkedLead?.patient_name || "Unknown Caller",
+      leadId: c.lead_id || linkedLead?.id || null,
+      dueAt: c.started_at || c.created_at,
+      statusLabel: c.status || "Missed",
+      type: "missed_call",
+      notes: c.notes || "Unresolved missed call — callback pending",
+    });
+  });
+
+  // 2. Pending Missed Call & Overdue Followup Reminders
+  reminders.forEach((r) => {
+    if (r.status !== "pending") return;
+    const hCode = resolveHospitalCode(r);
+    const isMissed = r.reminder_type === "missed_call";
+    const dueMs = r.due_at ? new Date(r.due_at).getTime() : 0;
+    const isOverdue = !isMissed && dueMs > 0 && dueMs < nowMs;
+    if (!isMissed && !isOverdue) return;
+
+    addAttention({
+      id: `rem-${r.id}`,
+      category: isMissed ? "Missed Call" : "Overdue Followup",
+      hospitalCode: hCode,
+      phone: r.phone_number || "",
+      patientName: r.patient_name || "Patient",
+      leadId: r.lead_id || null,
+      dueAt: r.due_at || r.created_at,
+      statusLabel: isMissed ? "Pending Callback" : "Overdue Reminder",
+      type: r.reminder_type || "followup",
+      notes: r.notes || "",
+    });
+  });
+
+  // 3. Overdue Followups from followups table
+  followups.forEach((f) => {
+    const st = (f.status || "").toLowerCase();
+    if (st === "completed" || st === "done" || st === "cancelled" || st === "dismissed") return;
+    const schedMs = f.scheduled_at ? new Date(f.scheduled_at).getTime() : 0;
+    if (!schedMs || schedMs >= nowMs) return;
+
+    const hCode = resolveHospitalCode(f);
+    const phone = f.leads?.primary_phone || f.phone || "";
+    addAttention({
+      id: `fup-${f.id}`,
+      category: "Overdue Followup",
+      hospitalCode: hCode,
+      phone,
+      patientName: f.leads?.patient_name || f.patient_name || "Patient",
+      leadId: f.lead_id || null,
+      dueAt: f.scheduled_at,
+      statusLabel: f.status || "Overdue",
+      type: "followup",
+      notes: f.notes || "",
+    });
+  });
+
+  const attentionItems = Array.from(attentionMap.values()).sort((a, b) => {
+    return new Date(b.dueAt || 0).getTime() - new Date(a.dueAt || 0).getTime();
+  });
+
+  return {
+    period,
+    scope: targetCodes.length === 1 ? targetCodes[0] : "ALL",
+    startDate,
+    endDate,
+    startIso,
+    endIso,
+    totals,
+    byHospital,
+    attentionItems,
+  };
+}
+
+// ── Export CSV & Print ───────────────────────────────────────────────────────
+function csvCell(val) {
+  let s = val === null || val === undefined ? "" : String(val);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+export function exportReportCsv(report) {
+  const rep = report || computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
+  const lines = [];
+  lines.push(["Santasa CRM Report", rep.period.toUpperCase(), `Scope: ${rep.scope}`, `Generated: ${new Date().toISOString()}`].map(csvCell).join(","));
+  lines.push([]);
+  lines.push(["Hospital Code", "Hospital Name", "City", "Incoming", "Outgoing", "Missed Calls", "Followup Stage", "Followups Taken", "New Leads"].map(csvCell).join(","));
+  rep.byHospital.forEach((h) => {
+    lines.push([h.code, h.name, h.city, h.incoming, h.outgoing, h.missedCalls, h.followupStageCount, h.followupsTaken, h.newLeads].map(csvCell).join(","));
+  });
+  lines.push(["TOTAL", "All Selected Hospitals", "-", rep.totals.incoming, rep.totals.outgoing, rep.totals.missedCalls, rep.totals.followupStageCount, rep.totals.followupsTaken, rep.totals.newLeads].map(csvCell).join(","));
+  lines.push([]);
+  lines.push(["Numbers Needing Attention"]);
+  lines.push(["Category", "Hospital", "Patient Name", "Phone", "Status", "Due / Call Time", "Notes"].map(csvCell).join(","));
+  rep.attentionItems.forEach((item) => {
+    lines.push([item.category, item.hospitalCode, item.patientName, item.phone, item.statusLabel, formatDateTime(item.dueAt), item.notes].map(csvCell).join(","));
+  });
+
+  const csvContent = "\uFEFF" + lines.join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `santasa-crm-${rep.period}-${rep.scope}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  notify("CSV report exported.", "success");
+}
+
+export function printReport(report) {
+  const rep = report || computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
+  const rowsHtml = rep.byHospital
+    .map(
+      (h) => `
+      <tr>
+        <td><strong>${escapeHtml(h.code)}</strong> — ${escapeHtml(h.name)}</td>
+        <td>${h.incoming}</td>
+        <td>${h.outgoing}</td>
+        <td>${h.missedCalls}</td>
+        <td>${h.followupStageCount}</td>
+        <td>${h.followupsTaken}</td>
+        <td>${h.newLeads}</td>
+      </tr>`
+    )
+    .join("");
+
+  const attentionHtml = rep.attentionItems.length
+    ? rep.attentionItems
+        .map(
+          (i) => `
+        <tr>
+          <td>${escapeHtml(i.category)}</td>
+          <td>${escapeHtml(i.hospitalCode)}</td>
+          <td>${escapeHtml(i.patientName)}</td>
+          <td>${escapeHtml(i.phone)}</td>
+          <td>${escapeHtml(i.statusLabel)}</td>
+          <td>${escapeHtml(formatDateTime(i.dueAt))}</td>
+        </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="6" style="text-align:center;">No unresolved missed calls or overdue followups.</td></tr>`;
+
+  const html = `<!DOCTYPE html>
+  <html><head><title>Santasa CRM ${escapeHtml(rep.period.toUpperCase())} Report</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .meta { font-size: 12px; color: #475569; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 22px; font-size: 12.5px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 700; }
+    .tot { background: #f8fafc; font-weight: 700; }
+  </style></head>
+  <body>
+    <h1>Santasa Network — ${escapeHtml(rep.period.toUpperCase())} Operations Report</h1>
+    <div class="meta">Scope: ${escapeHtml(rep.scope)} | Period: ${escapeHtml(formatDateTime(rep.startIso))} to ${escapeHtml(formatDateTime(rep.endIso))}</div>
+    <table>
+      <thead><tr><th>Hospital</th><th>Incoming</th><th>Outgoing</th><th>Missed Calls</th><th>Followup Stage</th><th>Followups Taken</th><th>New Leads</th></tr></thead>
+      <tbody>
+        ${rowsHtml}
+        <tr class="tot"><td>Consolidated Total</td><td>${rep.totals.incoming}</td><td>${rep.totals.outgoing}</td><td>${rep.totals.missedCalls}</td><td>${rep.totals.followupStageCount}</td><td>${rep.totals.followupsTaken}</td><td>${rep.totals.newLeads}</td></tr>
+      </tbody>
+    </table>
+    <h2 style="font-size:15px;margin:0 0 8px;">Numbers Needing Attention (${rep.attentionItems.length})</h2>
+    <table>
+      <thead><tr><th>Category</th><th>Hospital</th><th>Patient</th><th>Phone</th><th>Status</th><th>Time</th></tr></thead>
+      <tbody>${attentionHtml}</tbody>
+    </table>
+    <script>window.onload = () => { window.print(); };</script>
+  </body></html>`;
+
+  const w = window.open("", "_blank", "width=960,height=760");
+  if (!w) {
+    notify("Popup blocked — please allow popups to print.", "error");
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}
+
+// ── UI Rendering: Report Generator ───────────────────────────────────────────
+function renderReportsMarkup(report) {
+  const hospOptions = [
+    `<option value="ALL" ${_state.reportScope === "ALL" ? "selected" : ""}>All 4 Hospitals</option>`,
+    ...HOSPITAL_CODES.map(
+      (c) => `<option value="${c}" ${_state.reportScope === c ? "selected" : ""}>${c} — ${escapeHtml(HOSPITALS[c].name)}</option>`
+    ),
+  ].join("");
+
+  const hospitalRows = report.byHospital
+    .map(
+      (h) => `
+      <tr>
+        <td><span class="tenant-pill ${h.badgeClass}">${h.code}</span> <strong>${escapeHtml(h.name)}</strong></td>
+        <td><strong>${h.incoming}</strong></td>
+        <td><strong>${h.outgoing}</strong></td>
+        <td><span class="badge-pill ${h.missedCalls > 0 ? "invalid" : "completed"}">${h.missedCalls}</span></td>
+        <td><span class="badge-pill in-progress">${h.followupStageCount}</span></td>
+        <td><span class="badge-pill converted">${h.followupsTaken}</span></td>
+        <td>${h.newLeads}</td>
+      </tr>`
+    )
+    .join("");
+
+  const attentionRows = report.attentionItems.length
+    ? report.attentionItems
+        .slice(0, 100)
+        .map((item, idx) => {
+          const meta = getHospitalMeta(item.hospitalCode);
+          return `
+          <tr>
+            <td><span class="badge-pill ${item.category === "Missed Call" ? "invalid" : "in-progress"}">${escapeHtml(item.category)}</span></td>
+            <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+            <td style="font-weight:600;">${escapeHtml(item.patientName)}</td>
+            <td style="font-family:monospace;font-weight:600;">${escapeHtml(item.phone || "—")}</td>
+            <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(item.dueAt))}</td>
+            <td>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button class="sar-btn sar-btn-sm sar-btn-dial sar-act-dial" data-idx="${idx}" title="Dial ${escapeHtml(item.phone)}">📞 Dial</button>
+                <button class="sar-btn sar-btn-sm sar-btn-wa sar-act-wa" data-idx="${idx}" title="Personal WhatsApp">💬 WhatsApp</button>
+                <button class="sar-btn sar-btn-sm sar-act-lead" data-idx="${idx}" title="Open Lead">👤 Open Lead</button>
+              </div>
+            </td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="6" class="sar-attention-empty">✅ All caught up — no unresolved missed calls or overdue followups.</td></tr>`;
+
+  return `
+    <div class="sar-wrap">
+      <div class="sar-toolbar">
+        <div class="sar-btn-group" role="tablist" aria-label="Report Period">
+          <button class="sar-tab-btn ${_state.reportPeriod === "daily" ? "active" : ""}" data-sar-period="daily">Daily (Today)</button>
+          <button class="sar-tab-btn ${_state.reportPeriod === "weekly" ? "active" : ""}" data-sar-period="weekly">Weekly (7d)</button>
+          <button class="sar-tab-btn ${_state.reportPeriod === "monthly" ? "active" : ""}" data-sar-period="monthly">Monthly (30d)</button>
+        </div>
+        <div class="sar-controls">
+          <select id="sarReportScopeSelect" class="hummatic-select" style="width:210px;">${hospOptions}</select>
+          <button id="sarBtnExportCsv" class="sar-btn">⬇ Export CSV</button>
+          <button id="sarBtnPrintReport" class="sar-btn sar-btn-primary">🖨 Print</button>
+        </div>
+      </div>
+
+      <div class="sar-kpi-grid">
+        <div class="sar-kpi-card in"><div class="sar-kpi-label">Incoming Calls</div><div class="sar-kpi-val">${report.totals.incoming}</div><div class="sar-kpi-sub">${report.period.toUpperCase()}</div></div>
+        <div class="sar-kpi-card out"><div class="sar-kpi-label">Outgoing Calls</div><div class="sar-kpi-val">${report.totals.outgoing}</div><div class="sar-kpi-sub">${report.period.toUpperCase()}</div></div>
+        <div class="sar-kpi-card miss"><div class="sar-kpi-label">Missed Calls</div><div class="sar-kpi-val">${report.totals.missedCalls}</div><div class="sar-kpi-sub">Pending callback</div></div>
+        <div class="sar-kpi-card fup"><div class="sar-kpi-label">Followup Stage</div><div class="sar-kpi-val">${report.totals.followupStageCount}</div><div class="sar-kpi-sub">Leads &amp; pending reminders</div></div>
+        <div class="sar-kpi-card done"><div class="sar-kpi-label">Followups Taken</div><div class="sar-kpi-val">${report.totals.followupsTaken}</div><div class="sar-kpi-sub">Callback Done / Completed</div></div>
+      </div>
+
+      <div class="content-card">
+        <div class="section-heading-teal"><span class="teal-bar"></span><h2>Hospital Breakdown (${escapeHtml(report.period.toUpperCase())})</h2></div>
+        <div class="table-responsive">
+          <table class="hummatic-table">
+            <thead>
+              <tr><th>Hospital</th><th>Incoming</th><th>Outgoing</th><th>Missed Calls</th><th>Followup Stage</th><th>Followups Taken</th><th>New Leads</th></tr>
+            </thead>
+            <tbody>${hospitalRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="content-card">
+        <div class="section-heading-teal"><span class="teal-bar"></span><h2>Numbers Needing Attention (${report.attentionItems.length})</h2></div>
+        <div class="table-responsive">
+          <table class="hummatic-table">
+            <thead>
+              <tr><th>Issue</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Time</th><th>1-Click Actions</th></tr>
+            </thead>
+            <tbody>${attentionRows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindReportEvents(root, report) {
+  root.querySelectorAll("[data-sar-period]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      _state.reportPeriod = btn.getAttribute("data-sar-period") || "daily";
+      renderAdminReports(root);
+    });
+  });
+
+  const scopeSel = root.querySelector("#sarReportScopeSelect");
+  if (scopeSel) {
+    scopeSel.addEventListener("change", () => {
+      _state.reportScope = scopeSel.value || "ALL";
+      renderAdminReports(root);
+    });
+  }
+
+  root.querySelector("#sarBtnExportCsv")?.addEventListener("click", () => exportReportCsv(report));
+  root.querySelector("#sarBtnPrintReport")?.addEventListener("click", () => printReport(report));
+
+  root.querySelectorAll(".sar-act-dial").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = report.attentionItems[Number(btn.getAttribute("data-idx"))];
+      if (item) dialNumber(item.phone);
+    });
+  });
+  root.querySelectorAll(".sar-act-wa").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = report.attentionItems[Number(btn.getAttribute("data-idx"))];
+      if (item) triggerWhatsApp(item);
+    });
+  });
+  root.querySelectorAll(".sar-act-lead").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = report.attentionItems[Number(btn.getAttribute("data-idx"))];
+      if (item) triggerOpenLead(item);
+    });
+  });
+}
+
+export async function renderAdminReports(containerEl, options = {}) {
+  injectStyles();
+  const root =
+    typeof containerEl === "string"
+      ? document.querySelector(containerEl)
+      : containerEl || document.getElementById("adminReportsContainer");
+  if (!root) return null;
+
+  if (options.period) _state.reportPeriod = options.period;
+  if (options.scope) _state.reportScope = options.scope;
+
+  await fetchAdminControlCenterData({ force: Boolean(options.force) });
+  const report = computeHospitalReport({
+    period: _state.reportPeriod,
+    scope: _state.reportScope,
+  });
+  root.innerHTML = renderReportsMarkup(report);
+  bindReportEvents(root, report);
+  return report;
+}
+
+// ── UI Rendering: Single-Screen Unified Admin Control Center ─────────────────
+function filterByScopeAndSearch(items, getPhoneOrText) {
+  return items.filter((item) => {
+    if (_state.unifiedScope !== "ALL" && resolveHospitalCode(item) !== _state.unifiedScope) {
+      return false;
+    }
+    if (_state.unifiedSearch) {
+      const q = _state.unifiedSearch.toLowerCase();
+      const hay = getPhoneOrText(item).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderUnifiedCallsPanel(recordingsOnly = false) {
+  let rows = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
+  if (recordingsOnly) {
+    rows = rows.filter((c) => Boolean(c.recording_url));
+  }
+  if (!rows.length) {
+    return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No ${recordingsOnly ? "call recordings" : "calls"} match the current filter.</p></div>`;
+  }
+  const trs = rows
+    .slice(0, 150)
+    .map((c, idx) => {
+      const meta = getHospitalMeta(c);
+      const inc = isIncomingCall(c);
+      const audioHtml = c.recording_url
+        ? `<audio controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:28px;width:185px;"></audio>`
+        : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
+      return `
+      <tr>
+        <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(c.started_at || c.created_at))}</td>
+        <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+        <td style="font-weight:600;">${escapeHtml(c.patient_name || "Direct Line")}</td>
+        <td style="font-family:monospace;">${escapeHtml(c.phone_number || "—")}</td>
+        <td><span class="badge-pill ${inc ? "incoming" : "outgoing"}">${inc ? "Incoming" : "Outgoing"}</span></td>
+        <td>${c.duration || 0}s</td>
+        <td><span class="badge-pill ${isPendingMissedCall(c.status) ? "invalid" : isCallbackStatus(c.status) ? "converted" : "completed"}">${escapeHtml(c.status || "Completed")}</span></td>
+        <td>${audioHtml}</td>
+        <td>
+          <div style="display:flex;gap:4px;">
+            <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(c.phone_number || "")}">📞</button>
+            <button class="sar-btn sar-btn-sm sar-btn-wa sar-u-wa" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}">💬</button>
+            <button class="sar-btn sar-btn-sm sar-u-lead" data-lead="${escapeHtml(c.lead_id || "")}" data-phone="${escapeHtml(c.phone_number || "")}">👤</button>
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  return `
+    <div class="content-card">
+      <div class="section-heading-teal"><span class="teal-bar"></span><h2>${recordingsOnly ? "Call Recordings" : "All Network Calls"} (${rows.length})</h2></div>
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead><tr><th>Time</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Direction</th><th>Duration</th><th>Status</th><th>Audio</th><th>Actions</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderUnifiedLeadsPanel() {
+  const rows = filterByScopeAndSearch(_state.data.leads, (l) => `${l.patient_name || ""} ${l.primary_phone || ""} ${l.treatment || ""} ${l.lead_status || ""}`);
+  if (!rows.length) {
+    return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No leads match the current filter.</p></div>`;
+  }
+  const trs = rows
+    .slice(0, 150)
+    .map((l) => {
+      const meta = getHospitalMeta(l);
+      const phone = l.primary_phone || l.normalized_phone || "";
+      return `
+      <tr>
+        <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(l.created_at))}</td>
+        <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+        <td style="font-weight:600;">${escapeHtml(l.patient_name || "Patient")}</td>
+        <td style="font-family:monospace;">${escapeHtml(phone || "—")}</td>
+        <td>${escapeHtml(l.treatment || "—")}</td>
+        <td><span class="badge-pill in-progress">${escapeHtml(l.lead_status || "New")}</span></td>
+        <td>
+          <div style="display:flex;gap:4px;">
+            <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(phone)}">📞</button>
+            <button class="sar-btn sar-btn-sm sar-btn-wa sar-u-wa-lead" data-lead="${escapeHtml(l.id)}">💬</button>
+            <button class="sar-btn sar-btn-sm sar-u-lead" data-lead="${escapeHtml(l.id)}" data-phone="${escapeHtml(phone)}">Open</button>
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  return `
+    <div class="content-card">
+      <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Leads (${rows.length})</h2></div>
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead><tr><th>Created</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Treatment</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderUnifiedFollowupsPanel() {
+  const rows = filterByScopeAndSearch(_state.data.followups, (f) => `${f.leads?.patient_name || f.patient_name || ""} ${f.leads?.primary_phone || f.phone || ""} ${f.notes || ""}`);
+  if (!rows.length) {
+    return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No followups found.</p></div>`;
+  }
+  const trs = rows
+    .slice(0, 150)
+    .map((f) => {
+      const meta = getHospitalMeta(f);
+      const phone = f.leads?.primary_phone || f.phone || "";
+      const name = f.leads?.patient_name || f.patient_name || "Patient";
+      return `
+      <tr>
+        <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(f.scheduled_at || f.created_at))}</td>
+        <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+        <td style="font-weight:600;">${escapeHtml(name)}</td>
+        <td style="font-family:monospace;">${escapeHtml(phone || "—")}</td>
+        <td><span class="badge-pill in-progress">${escapeHtml(f.status || "Scheduled")}</span></td>
+        <td style="font-size:12px;">${escapeHtml(f.notes || "—")}</td>
+        <td>
+          <div style="display:flex;gap:4px;">
+            <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(phone)}">📞</button>
+            <button class="sar-btn sar-btn-sm sar-u-lead" data-lead="${escapeHtml(f.lead_id || "")}" data-phone="${escapeHtml(phone)}">Open</button>
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  return `
+    <div class="content-card">
+      <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Followups (${rows.length})</h2></div>
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead><tr><th>Scheduled</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Status</th><th>Notes</th><th>Actions</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderUnifiedRemindersPanel() {
+  const rows = filterByScopeAndSearch(_state.data.reminders, (r) => `${r.patient_name || ""} ${r.phone_number || ""} ${r.reminder_type || ""} ${r.status || ""}`);
+  if (!rows.length) {
+    return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No reminders found across selected hospitals.</p></div>`;
+  }
+  const trs = rows
+    .slice(0, 150)
+    .map((r) => {
+      const meta = getHospitalMeta(r);
+      const badgeCls = r.status === "completed" ? "converted" : r.reminder_type === "missed_call" ? "invalid" : "in-progress";
+      return `
+      <tr>
+        <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(r.due_at || r.created_at))}</td>
+        <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+        <td><span class="badge-pill ${badgeCls}">${escapeHtml(r.reminder_type || "followup")}</span></td>
+        <td style="font-weight:600;">${escapeHtml(r.patient_name || "Patient")}</td>
+        <td style="font-family:monospace;">${escapeHtml(r.phone_number || "—")}</td>
+        <td><span class="badge-pill ${r.status === "completed" ? "converted" : "in-progress"}">${escapeHtml(r.status || "pending")}</span></td>
+        <td>
+          <div style="display:flex;gap:4px;">
+            <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(r.phone_number || "")}">📞</button>
+            <button class="sar-btn sar-btn-sm sar-btn-wa sar-u-wa-rem" data-rem="${escapeHtml(r.id)}">💬</button>
+            <button class="sar-btn sar-btn-sm sar-u-lead" data-lead="${escapeHtml(r.lead_id || "")}" data-phone="${escapeHtml(r.phone_number || "")}">Open</button>
+          </div>
+        </td>
+      </tr>`;
+    })
+    .join("");
+
+  return `
+    <div class="content-card">
+      <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Reminders (${rows.length})</h2></div>
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead><tr><th>Due / Created</th><th>Branch</th><th>Type</th><th>Patient</th><th>Phone</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+export async function renderUnifiedAdminCenter(containerEl, options = {}) {
+  injectStyles();
+  const root =
+    typeof containerEl === "string"
+      ? document.querySelector(containerEl)
+      : containerEl || document.getElementById("adminUnifiedCenterContainer") || document.getElementById("adminReportsContainer");
+  if (!root) return null;
+
+  if (options.tab) _state.unifiedTab = options.tab;
+  if (options.scope) _state.unifiedScope = options.scope;
+
+  await fetchAdminControlCenterData({ force: Boolean(options.force) });
+
+  const callsCount = filterByScopeAndSearch(_state.data.calls, () => "").length;
+  const leadsCount = filterByScopeAndSearch(_state.data.leads, () => "").length;
+  const fupCount = filterByScopeAndSearch(_state.data.followups, () => "").length;
+  const remCount = filterByScopeAndSearch(_state.data.reminders, () => "").length;
+  const recCount = filterByScopeAndSearch(_state.data.calls.filter((c) => Boolean(c.recording_url)), () => "").length;
+
+  const hospOpts = [
+    `<option value="ALL" ${_state.unifiedScope === "ALL" ? "selected" : ""}>🌐 All 4 Hospitals</option>`,
+    ...HOSPITAL_CODES.map(
+      (c) => `<option value="${c}" ${_state.unifiedScope === c ? "selected" : ""}>${c} — ${escapeHtml(HOSPITALS[c].name)}</option>`
+    ),
+  ].join("");
+
+  const tabs = [
+    { id: "reports", label: "📊 Reports" },
+    { id: "calls", label: "📞 Calls", count: callsCount },
+    { id: "leads", label: "👥 Leads", count: leadsCount },
+    { id: "followups", label: "📅 Followups", count: fupCount },
+    { id: "reminders", label: "🔔 Reminders", count: remCount },
+    { id: "recordings", label: "🎙 Recordings", count: recCount },
+  ];
+
+  const tabsHtml = tabs
+    .map(
+      (t) => `<button class="sar-tab-btn ${_state.unifiedTab === t.id ? "active" : ""}" data-sar-utab="${t.id}">${t.label}${typeof t.count === "number" ? ` <span class="sar-badge-count">${t.count}</span>` : ""}</button>`
+    )
+    .join("");
+
+  root.innerHTML = `
+    <div class="sar-wrap">
+      <div class="sar-toolbar">
+        <div class="sar-btn-group">${tabsHtml}</div>
+        <div class="sar-controls">
+          <input id="sarUnifiedSearch" type="text" class="hummatic-input" placeholder="Search name, phone, status..." value="${escapeHtml(_state.unifiedSearch)}" style="width:200px;" />
+          <select id="sarUnifiedScope" class="hummatic-select" style="width:190px;">${hospOpts}</select>
+          <button id="sarUnifiedRefresh" class="sar-btn">↻ Refresh</button>
+        </div>
+      </div>
+      <div id="sarUnifiedPanelBody"></div>
+    </div>
+  `;
+
+  const bodyEl = root.querySelector("#sarUnifiedPanelBody");
+
+  const renderUnifiedBody = () => {
+    let reportObj = null;
+    if (_state.unifiedTab === "reports") {
+      _state.reportScope = _state.unifiedScope;
+      reportObj = computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
+      bodyEl.innerHTML = renderReportsMarkup(reportObj);
+      bindReportEvents(bodyEl, reportObj);
+    } else if (_state.unifiedTab === "calls") {
+      bodyEl.innerHTML = renderUnifiedCallsPanel(false);
+    } else if (_state.unifiedTab === "leads") {
+      bodyEl.innerHTML = renderUnifiedLeadsPanel();
+    } else if (_state.unifiedTab === "followups") {
+      bodyEl.innerHTML = renderUnifiedFollowupsPanel();
+    } else if (_state.unifiedTab === "reminders") {
+      bodyEl.innerHTML = renderUnifiedRemindersPanel();
+    } else if (_state.unifiedTab === "recordings") {
+      bodyEl.innerHTML = renderUnifiedCallsPanel(true);
+    }
+
+    // Bind inline row actions
+    bodyEl.querySelectorAll(".sar-u-dial").forEach((btn) => {
+      btn.addEventListener("click", () => dialNumber(btn.getAttribute("data-phone")));
+    });
+    bodyEl.querySelectorAll(".sar-u-lead").forEach((btn) => {
+      btn.addEventListener("click", () =>
+        triggerOpenLead({
+          leadId: btn.getAttribute("data-lead") || null,
+          phone: btn.getAttribute("data-phone") || "",
+        })
+      );
+    });
+    bodyEl.querySelectorAll(".sar-u-wa").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const isRec = btn.getAttribute("data-kind") === "rec";
+        const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
+        const filtered = isRec ? list.filter((c) => Boolean(c.recording_url)) : list;
+        const c = filtered[Number(btn.getAttribute("data-idx"))];
+        if (c) {
+          triggerWhatsApp({
+            leadId: c.lead_id,
+            patientName: c.patient_name || "Patient",
+            phone: c.phone_number,
+            hospitalCode: resolveHospitalCode(c),
+          });
+        }
+      });
+    });
+    bodyEl.querySelectorAll(".sar-u-wa-lead").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const l = _state.data.leads.find((x) => String(x.id) === btn.getAttribute("data-lead"));
+        if (l) triggerWhatsApp(l);
+      });
+    });
+    bodyEl.querySelectorAll(".sar-u-wa-rem").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const r = _state.data.reminders.find((x) => String(x.id) === btn.getAttribute("data-rem"));
+        if (r) triggerWhatsApp(r);
+      });
+    });
+    return reportObj;
+  };
+
+  const reportObj = renderUnifiedBody();
+
+  // Bind unified shell events
+  root.querySelectorAll("[data-sar-utab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      _state.unifiedTab = btn.getAttribute("data-sar-utab") || "reports";
+      renderUnifiedAdminCenter(root);
+    });
+  });
+
+  root.querySelector("#sarUnifiedScope")?.addEventListener("change", (e) => {
+    _state.unifiedScope = e.target.value || "ALL";
+    _state.reportScope = _state.unifiedScope;
+    renderUnifiedAdminCenter(root);
+  });
+
+  root.querySelector("#sarUnifiedSearch")?.addEventListener("input", (e) => {
+    _state.unifiedSearch = e.target.value || "";
+    renderUnifiedBody();
+  });
+
+  root.querySelector("#sarUnifiedRefresh")?.addEventListener("click", () => {
+    renderUnifiedAdminCenter(root, { force: true });
+  });
+
+  return reportObj;
+}
+
+export function initAdminReports(options = {}) {
+  if (typeof options.onOpenLead === "function") _callbacks.onOpenLead = options.onOpenLead;
+  if (typeof options.onOpenLeadCreate === "function") _callbacks.onOpenLeadCreate = options.onOpenLeadCreate;
+  if (typeof options.onToast === "function") _callbacks.onToast = options.onToast;
+  if (typeof options.getCurrentUser === "function") _callbacks.getCurrentUser = options.getCurrentUser;
+  if (options.data) setAdminData(options.data);
+  injectStyles();
+  return SantasaAdminReports;
+}
+
+export const SantasaAdminReports = {
+  HOSPITALS,
+  HOSPITAL_CODES,
+  resolveHospitalCode,
+  getHospitalMeta,
+  setAdminData,
+  fetchAdminControlCenterData,
+  computeHospitalReport,
+  exportReportCsv,
+  printReport,
+  renderAdminReports,
+  renderUnifiedAdminCenter,
+  initAdminReports,
+};
+
+if (typeof window !== "undefined") {
+  window.SantasaAdminReports = SantasaAdminReports;
+}
+
+export default SantasaAdminReports;

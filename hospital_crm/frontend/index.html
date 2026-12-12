@@ -60,6 +60,9 @@
           <a href="#reviews" class="hummatic-nav-link" data-tab="reviews" id="navReviews">
             Reviews <span class="nav-badge nav-badge-purple hidden" id="navReviewsBadge">0</span>
           </a>
+          <a href="#reminders" class="hummatic-nav-link" data-tab="reminders" id="navReminders">
+            Reminders <span class="nav-badge nav-badge-red hidden" id="remindersNavBadge">0</span>
+          </a>
           <a href="#admin" class="hummatic-nav-link nav-admin-link hidden" data-tab="admin" id="navAdmin">
             <span>👑 Admin Control</span>
           </a>
@@ -113,6 +116,10 @@
                 <span class="tenant-dot smh"></span>
                 <span>Santasa Mysore Hospital</span>
               </button>
+              <button class="dropdown-item switch-tenant-btn" data-hospital="EDC" data-email="edc@expertdiagnostic.com">
+                <span class="tenant-dot edc"></span>
+                <span>Expert Diagnostic Center</span>
+              </button>
             </div>
             <div class="dropdown-divider"></div>
             <button class="dropdown-item logout-item" id="logoutBtn">
@@ -159,6 +166,7 @@
 
     <!-- MAIN APP VIEWS CONTAINER -->
     <main class="hummatic-main-content">
+      <div id="remindersAlertBannerHost"></div>
 
       <!-- ============================================================== -->
       <!-- VIEW 1: HOME / DASHBOARD (Matching Screenshot 1) -->
@@ -307,6 +315,8 @@
                       <select id="filterLeadStatus" class="hummatic-select compact-select">
                         <option value="">All Statuses</option>
                         <option value="Follow-up">Follow-up</option>
+                        <option value="Need Followup">Need Followup</option>
+                        <option value="Appointment Booked">Appointment Booked</option>
                         <option value="Valid - Need Appointment">Valid - Need Appointment</option>
                         <option value="Valid - Consultation done">Valid - Consultation done</option>
                         <option value="Valid - Followup">Valid - Followup</option>
@@ -530,6 +540,8 @@
                   <label>Lead Status</label>
                   <select id="inputFormLeadStatus" class="hummatic-select">
                     <option value="New">--- Select ---</option>
+                    <option value="Need Followup">Need Followup</option>
+                    <option value="Appointment Booked">Appointment Booked</option>
                     <option value="Valid - Need Appointment">Valid - Need Appointment</option>
                     <option value="Valid - Consultation done">Valid - Consultation done</option>
                     <option value="Valid - Followup">Valid - Followup</option>
@@ -731,6 +743,8 @@
                   <label>Status</label>
                   <select id="updateLeadStatus" class="hummatic-select">
                     <option value="">Select a status</option>
+                    <option value="Need Followup">Need Followup</option>
+                    <option value="Appointment Booked">Appointment Booked</option>
                     <option value="Valid - Need Appointment">Valid - Need Appointment</option>
                     <option value="Valid - Consultation done">Valid - Consultation done</option>
                     <option value="Valid - Followup">Valid - Followup</option>
@@ -1068,6 +1082,17 @@
       </section>
 
       <!-- ============================================================== -->
+      <!-- VIEW 7: REMINDERS & MISSED-CALL ALERTS                         -->
+      <!-- ============================================================== -->
+      <section class="hummatic-view hidden" id="remindersView">
+        <div class="hummatic-page-container" id="remindersContainer">
+          <div class="content-card">
+            <div class="table-loading">Loading reminders...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================== -->
       <!-- VIEW 5: SUPER ADMIN CONTROL CENTER & MULTI-TENANT DASHBOARD    -->
       <!-- ============================================================== -->
       <section class="hummatic-view hidden" id="adminDashboardView">
@@ -1084,7 +1109,7 @@
               <div>
                 <div class="admin-badge-pill">SUPER ADMINISTRATOR</div>
                 <h1 class="admin-banner-title">Multi-Hospital Network Operations & Control Center</h1>
-                <p class="admin-banner-subtitle">Consolidated management across SSM Hospital, Santasa Hassan, and Santasa Mysore</p>
+                <p class="admin-banner-subtitle">Consolidated management across SSM Hospital, Santasa Hassan, Santasa Mysore, and Expert Diagnostic Center</p>
               </div>
             </div>
 
@@ -1096,6 +1121,7 @@
                   <option value="SSM">🏥 SSM Hospital (SSM Branch)</option>
                   <option value="SHH">🏥 Santasa Hassan Hospital (SHH Branch)</option>
                   <option value="SMH">🏥 Santasa Mysore Hospital (SMH Branch)</option>
+                  <option value="EDC">🏥 Expert Diagnostic Center (EDC Branch)</option>
                 </select>
               </div>
 
@@ -1128,6 +1154,10 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
               <span>Branch Configuration</span>
             </button>
+            <button class="admin-tab-btn" data-admin-tab="reports">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <span>Reports &amp; Unified Center</span>
+            </button>
           </div>
 
           <!-- SUB-PANEL 1: NETWORK OVERVIEW -->
@@ -1140,7 +1170,7 @@
                   <span class="kpi-icon-wrap blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
                 </div>
                 <div class="kpi-value" id="adminKpiTotalLeads">52</div>
-                <div class="kpi-subtext" id="adminKpiTotalLeadsSub">Across 3 Hospital Tenants</div>
+                <div class="kpi-subtext" id="adminKpiTotalLeadsSub">Across 4 Hospital Tenants</div>
               </div>
 
               <div class="kpi-card kpi-card-teal">
@@ -1246,6 +1276,7 @@
                     <option value="SSM">SSM Hospital</option>
                     <option value="SHH">Santasa Hassan</option>
                     <option value="SMH">Santasa Mysore</option>
+                    <option value="EDC">Expert Diagnostic Center</option>
                   </select>
                 </div>
               </div>
@@ -1285,7 +1316,7 @@
                 </div>
                 <div class="device-meta-row">
                   <span class="device-meta-label">Mapped Network:</span>
-                  <span class="tenant-pill all">All 3 Branches Active</span>
+                  <span class="tenant-pill all">All 4 Branches Active</span>
                 </div>
                 <div class="device-meta-row">
                   <span class="device-meta-label">Webhook Endpoint:</span>
@@ -1413,7 +1444,35 @@
                   <button type="button" class="btn-teal-submit btn-sm" id="btnSaveSmhCfg">Save Mysore Settings</button>
                 </div>
               </div>
+
+              <!-- Expert Diagnostic Center Profile -->
+              <div class="branch-settings-card">
+                <div class="branch-settings-header">
+                  <img src="/santasa-logo.png" alt="EDC Logo" style="height: 32px;" />
+                  <h3>Expert Diagnostic Center (EDC)</h3>
+                </div>
+                <div class="branch-form-fields">
+                  <div class="form-group">
+                    <label>Official Helpline</label>
+                    <input type="text" class="hummatic-input" value="+91 80 4000 5000" id="cfgEdcPhone" />
+                  </div>
+                  <div class="form-group">
+                    <label>Branch Address</label>
+                    <input type="text" class="hummatic-input" value="Bangalore, Karnataka" id="cfgEdcAddr" />
+                  </div>
+                  <div class="form-group">
+                    <label>Specialization Scope</label>
+                    <input type="text" class="hummatic-input" value="Diagnostic Imaging, Pathology & Lab Services" id="cfgEdcScope" />
+                  </div>
+                  <button type="button" class="btn-teal-submit btn-sm" id="btnSaveEdcCfg">Save EDC Settings</button>
+                </div>
+              </div>
             </div>
+          </div>
+
+          <!-- SUB-PANEL 6: UNIFIED REPORTS & CONTROL CENTER -->
+          <div class="admin-tab-content hidden" id="adminPanelReports">
+            <div id="adminReportsContainer"></div>
           </div>
 
         </div>
@@ -1587,6 +1646,8 @@
             <option value="Valid - Consultation done">Valid - Consultation done</option>
             <option value="Valid - Surgery done">Valid - Surgery done</option>
             <option value="Valid - Followup" selected>Valid - Followup</option>
+            <option value="Need Followup">Need Followup</option>
+            <option value="Appointment Booked">Appointment Booked</option>
             <option value="Converted">Converted (Under Treatment)</option>
             <option value="Invalid - Wrong number">Invalid - Wrong number</option>
           </select>
@@ -1682,6 +1743,65 @@
     </div>
   </div>
 
+  <!-- ACTION MODAL: Personal WhatsApp Composer (with Date + Time Picker) -->
+  <div id="whatsappComposerModal" class="modal-overlay hidden">
+    <div class="modal-card rem-wa-modal-card">
+      <div class="modal-header-teal">
+        <h3>💬 Dial &amp; Personal WhatsApp Composer</h3>
+        <button type="button" class="modal-close" id="waComposerCloseBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body rem-wa-body">
+        <div class="rem-wa-grid">
+          <div class="rem-wa-field">
+            <label for="waCompPatientName">Patient Name</label>
+            <input type="text" id="waCompPatientName" class="rem-input" />
+          </div>
+          <div class="rem-wa-field">
+            <label for="waCompPhone">Mobile Number (10 digits)</label>
+            <div class="rem-wa-phone-row">
+              <input type="text" id="waCompPhone" class="rem-input" placeholder="10-digit mobile" />
+              <button type="button" id="waCompDialBtn" class="rem-btn rem-btn-call">📞 Dial</button>
+            </div>
+          </div>
+          <div class="rem-wa-field">
+            <label for="waCompHospital">Hospital &amp; City</label>
+            <select id="waCompHospital" class="rem-input">
+              <option value="SSM">SSM Hospital, Bangalore</option>
+              <option value="SHH">Santasa Hassan Hospital, Hassan</option>
+              <option value="SMH">Santasa Mysore Hospital, Mysore</option>
+              <option value="EDC">Expert Diagnostic Center, Bangalore</option>
+            </select>
+          </div>
+          <div class="rem-wa-field">
+            <label for="waCompTemplate">Message Type</label>
+            <select id="waCompTemplate" class="rem-input">
+              <option value="appointment">Appointment Confirmation</option>
+              <option value="followup">Personal Follow-up</option>
+              <option value="missed_call">Missed Call Callback</option>
+              <option value="diagnostic">Diagnostic / Visit Reminder</option>
+            </select>
+          </div>
+          <div class="rem-wa-field">
+            <label for="waCompDate">Appointment / Follow-up Date</label>
+            <input type="date" id="waCompDate" class="rem-input" />
+          </div>
+          <div class="rem-wa-field">
+            <label for="waCompTime">Time</label>
+            <input type="time" id="waCompTime" class="rem-input" />
+          </div>
+        </div>
+        <div class="rem-wa-field">
+          <label for="waCompMessage">Personal WhatsApp Message (live preview — editable)</label>
+          <textarea id="waCompMessage" class="rem-textarea" rows="8"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer rem-wa-footer">
+        <button type="button" class="rem-btn rem-btn-secondary" id="waComposerCancelBtn">Cancel</button>
+        <button type="button" class="rem-btn rem-btn-wa-send" id="waCompSendBtn">💬 Send on WhatsApp</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ACTION MODAL: Schedule Call (Matching Reference Schedule Call Button) -->
   <div id="scheduleCallModal" class="modal-overlay hidden">
     <div class="modal-card">
@@ -1752,6 +1872,7 @@
             <option value="SSM">🏥 SSM Hospital (SSM)</option>
             <option value="SHH">🏥 Santasa Hassan Hospital (SHH)</option>
             <option value="SMH">🏥 Santasa Mysore Hospital (SMH)</option>
+            <option value="EDC">🏥 Expert Diagnostic Center (EDC)</option>
           </select>
         </div>
         <div class="form-group">
@@ -1796,6 +1917,7 @@
             <option value="SSM">🏥 SSM Hospital (SSM)</option>
             <option value="SHH">🏥 Santasa Hassan Hospital (SHH)</option>
             <option value="SMH">🏥 Santasa Mysore Hospital (SMH)</option>
+            <option value="EDC">🏥 Expert Diagnostic Center (EDC)</option>
           </select>
         </div>
         <div class="form-group">
@@ -1840,6 +1962,7 @@
             <option value="SSM">🏥 SSM Hospital (SSM Branch)</option>
             <option value="SHH">🏥 Santasa Hassan Hospital (SHH Branch)</option>
             <option value="SMH">🏥 Santasa Mysore Hospital (SMH Branch)</option>
+            <option value="EDC">🏥 Expert Diagnostic Center (EDC Branch)</option>
           </select>
         </div>
         <div class="form-group">
@@ -1881,6 +2004,7 @@
               <option value="ssm" selected>🏥 SSM Hospital</option>
               <option value="shh">🏥 Santasa Hassan Hospital</option>
               <option value="smh">🏥 Santasa Mysore Hospital</option>
+              <option value="edc">🏥 Expert Diagnostic Center</option>
               <option value="admin">👑 Multi-Hospital Super Administrator</option>
             </select>
           </div>

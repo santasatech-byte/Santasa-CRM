@@ -71,6 +71,8 @@ BEGIN
     v_hosp_id := 'hosp-shh-fd72cfcc';
   ELSIF v_hosp_code = 'SMH' THEN
     v_hosp_id := 'hosp-smh-42546563';
+  ELSIF v_hosp_code = 'EDC' THEN
+    v_hosp_id := 'hosp-edc-7a8b9c0d';
   ELSE
     v_hosp_code := 'SSM';
     v_hosp_id := 'hosp-ssm-c13526e4';

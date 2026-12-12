@@ -56,7 +56,14 @@
                 android:id="@+id/rbSmh"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
                 android:text="SMH" />
+
+            <RadioButton
+                android:id="@+id/rbEdc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="EDC" />
         </RadioGroup>
 
         <TextView

@@ -300,6 +300,7 @@ body.app-body {
 .tenant-dot.ssm { background: #ec4899; }
 .tenant-dot.shh { background: #683381; }
 .tenant-dot.smh { background: #2ea892; }
+.tenant-dot.edc { background: #d97706; }
 
 .logout-item {
   color: #dc2626;
@@ -2975,6 +2976,7 @@ body.app-body {
 .tenant-pill.ssm { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
 .tenant-pill.shh { background: #ccfbf1; color: #0f766e; border: 1px solid #99f6e4; }
 .tenant-pill.smh { background: #f3e8ff; color: #7e22ce; border: 1px solid #d8b4fe; }
+.tenant-pill.edc { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
 .tenant-pill.all { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
 
 .role-badge {

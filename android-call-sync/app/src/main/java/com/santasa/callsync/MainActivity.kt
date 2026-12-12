@@ -112,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         val checkedId = when (current) {
             "SHH" -> R.id.rbShh
             "SMH" -> R.id.rbSmh
+            "EDC" -> R.id.rbEdc
             else -> R.id.rbSsm
         }
         rgHospital.check(checkedId)
@@ -119,6 +120,7 @@ class MainActivity : AppCompatActivity() {
             val code = when (id) {
                 R.id.rbShh -> "SHH"
                 R.id.rbSmh -> "SMH"
+                R.id.rbEdc -> "EDC"
                 else -> "SSM"
             }
             SyncConfig.setHospitalCode(this, code)

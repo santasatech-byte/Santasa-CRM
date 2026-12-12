@@ -4,9 +4,24 @@
  * Backend: Supabase (Postgres + Auth + Storage + Realtime)
  */
 import { supabase, getCurrentProfile, getActiveSession, onSessionChange } from "./supabase.js";
+import {
+  initReminders,
+  renderRemindersView,
+  ensureLeadReminder,
+  startPersistentReminderAlerts,
+  stopPersistentReminderAlerts,
+  checkPersistentReminders,
+  subscribeRemindersRealtime,
+  openWhatsAppModal,
+} from "./reminders.js";
+import {
+  initAdminReports,
+  setAdminData,
+  renderUnifiedAdminCenter,
+} from "./admin_reports.js";
 
 let currentUser    = null;   // profile row from profiles table
-let currentHospital = "SSM"; // "SSM" | "SHH" | "SMH"
+let currentHospital = "SSM"; // "SSM" | "SHH" | "SMH" | "EDC"
 let liveLeads      = [];
 let filteredLeads  = [];
 let currentSelectedLead = null;
@@ -153,7 +168,7 @@ async function apiRequest(endpoint, options = {}) {
       id:               body?.id || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `lead-${Date.now()}`),
       normalized_phone: body?.normalized_phone || normalized,
       hospital_code:    body?.hospital_code || currentHospital,
-      hospital_id:      body?.hospital_id || currentUser?.hospital_id || (currentHospital === "SHH" ? "hosp-shh-fd72cfcc" : (currentHospital === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4")),
+      hospital_id:      body?.hospital_id || currentUser?.hospital_id || getHospitalId(currentHospital),
       created_at:       body?.created_at || now,
       updated_at:       body?.updated_at || now
     };
@@ -295,10 +310,11 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
 
   // Determine which logo image and metadata to use
   const isSSM      = currentHospital === "SSM" || (hospitalName && hospitalName.includes("SSM"));
-  const isSantasa  = !isSSM; // Hassan, Mysore and any other Santasa branch
+  const isEDC      = currentHospital === "EDC" || (hospitalName && hospitalName.includes("Expert Diagnostic"));
+  const isSantasa  = !isSSM; // Hassan, Mysore and EDC use Santasa group logo
 
   const logoSrc = isSSM ? "/ssm-logo.png" : "/santasa-logo.png";
-  const logoAlt = isSSM ? "SSM Hospital" : "Santasa IVF";
+  const logoAlt = isSSM ? "SSM Hospital" : (isEDC ? "Expert Diagnostic Center" : "Santasa IVF");
 
   if (brandImg) { brandImg.src = logoSrc; brandImg.alt = logoAlt; }
   if (loginImg) { loginImg.src = logoSrc; loginImg.alt = logoAlt; }
@@ -341,7 +357,7 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   }
 
   if (currentUser?.role === "SUPER_ADMIN") {
-    const hospLabel = currentHospital === "SSM" ? "SSM Hospital" : (currentHospital === "SHH" ? "Santasa Hassan Hospital" : (currentHospital === "SMH" ? "Santasa Mysore Hospital" : "Multi-Hospital Network"));
+    const hospLabel = HOSPITAL_DIRECTORY[currentHospital]?.name || "Multi-Hospital Network";
     if (welcomeTitle)       welcomeTitle.textContent = `Welcome ${executiveName || "Super Administrator"} (${hospLabel})`;
     if (profileName)        profileName.textContent  = executiveName || "Super Administrator";
     if (currentHospDisplay) currentHospDisplay.textContent = hospLabel;
@@ -354,6 +370,11 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
     if (profileName)        profileName.textContent  = executiveName || "SSM Hospital Executive";
     if (currentHospDisplay) currentHospDisplay.textContent = "SSM Hospital";
     document.title = "SSM Hospital CRM — Executive Portal";
+  } else if (isEDC) {
+    if (welcomeTitle)       welcomeTitle.textContent = `Welcome ${executiveName || "Expert Diagnostic Executive"}`;
+    if (profileName)        profileName.textContent  = executiveName || "Expert Diagnostic Executive";
+    if (currentHospDisplay) currentHospDisplay.textContent = "Expert Diagnostic Center";
+    document.title = "Expert Diagnostic Center CRM — Executive Portal";
   } else if (currentHospital === "SHH" || (hospitalName && hospitalName.includes("Hassan"))) {
     if (welcomeTitle)       welcomeTitle.textContent = `Welcome ${executiveName || "Santasa Hassan Executive"}`;
     if (profileName)        profileName.textContent  = executiveName || "Santasa Hassan Executive";
@@ -383,6 +404,7 @@ function getInitialTab() {
     return "updateLead";
   }
   if (hash.includes("admin")) return "admin";
+  if (hash.includes("reminder")) return "reminders";
   if (hash.includes("create")) return "createLead";
   if (hash.includes("lead")) return "leads";
   if (hash.includes("call")) return "calls";
@@ -391,7 +413,7 @@ function getInitialTab() {
 
   // Fallback to persisted tab from localStorage
   const saved = localStorage.getItem("santasa_active_tab");
-  if (saved && ["dashboard", "leads", "calls", "reviews", "createLead", "admin"].includes(saved)) {
+  if (saved && ["dashboard", "leads", "calls", "reviews", "reminders", "createLead", "admin"].includes(saved)) {
     return saved;
   }
 
@@ -425,6 +447,7 @@ function switchTab(targetTab) {
     leads: document.getElementById("leadsView"),
     calls: document.getElementById("callNotificationsView"),
     reviews: document.getElementById("reviewsView"),
+    reminders: document.getElementById("remindersView"),
     createLead: document.getElementById("createLeadView"),
     updateLead: document.getElementById("updateClientLeadView"),
     admin: document.getElementById("adminDashboardView")
@@ -456,6 +479,11 @@ function switchTab(targetTab) {
     const link = document.getElementById("navReviews");
     if (link) link.classList.add("active");
     loadReviews();
+  } else if (norm === "reminders") {
+    if (views.reminders) views.reminders.classList.remove("hidden");
+    const link = document.getElementById("navReminders");
+    if (link) link.classList.add("active");
+    renderRemindersView("#remindersContainer");
   } else if (norm === "createLead") {
     if (views.createLead) views.createLead.classList.remove("hidden");
     const dateInput = document.getElementById("inputFormDate");
@@ -602,6 +630,7 @@ let phoneCallCountsMap = {};
 function getHospitalId(hospCode = currentHospital) {
   if (hospCode === "SHH") return "hosp-shh-fd72cfcc";
   if (hospCode === "SMH") return "hosp-smh-42546563";
+  if (hospCode === "EDC") return "hosp-edc-7a8b9c0d";
   return "hosp-ssm-c13526e4";
 }
 
@@ -969,6 +998,7 @@ async function handleCreateLeadSubmit(e) {
       }
     }
 
+    await ensureLeadReminder(created).catch(() => {});
     showToast(`Lead created successfully: ${created.patient_name}`, "success");
     document.getElementById("createLeadForm").reset();
     switchTab("leads");
@@ -1123,7 +1153,7 @@ async function openUpdateClientLead(leadId) {
     (async () => {
       let patientCalls = [];
       try {
-        const targetHospId = lead.hospital_id || (lead.hospital_code === "SHH" ? "hosp-shh-fd72cfcc" : (lead.hospital_code === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4"));
+        const targetHospId = lead.hospital_id || getHospitalId(lead.hospital_code);
         let query = supabase.from("calls").select("*").eq("hospital_id", targetHospId);
         if (corePhone && corePhone.length >= 10) {
           query = query.or(`phone_number.ilike.%${corePhone}%,normalized_phone.ilike.%${corePhone}%,lead_id.eq.${lead.id}`);
@@ -1437,6 +1467,7 @@ async function handleUpdateLeadSubmit(e) {
       method: "PATCH",
       body: payload
     });
+    await ensureLeadReminder(updated).catch(() => {});
     showToast(`Lead updated successfully: ${updated.patient_name}`, "success");
     history.pushState({}, "", "#/leads");
     switchTab("leads");
@@ -1852,6 +1883,7 @@ function clearUserDataAndDOM() {
     followupReminderInterval = null;
   }
   notifiedFollowupIds.clear();
+  stopPersistentReminderAlerts();
 
   if (realtimeChannel) {
     try {
@@ -1993,6 +2025,7 @@ async function loginUser(email, password) {
     // Start Realtime subscription for live calls & leads
     startRealtimeSubscription();
     loadNotificationsAndReminders();
+    startPersistentReminderAlerts();
     return true;
   } catch (err) {
     showError(`Login failed: ${err.message}`);
@@ -2025,7 +2058,7 @@ async function switchHospitalTenant(hosp, email, password = "Executive@2026!") {
   }
   
   currentHospital = hosp || "SSM";
-  const hospName = currentHospital === "SSM" ? "SSM Hospital" : (currentHospital === "SHH" ? "Santasa Hassan Hospital" : "Santasa Mysore Hospital");
+  const hospName = HOSPITAL_DIRECTORY[currentHospital]?.name || "SSM Hospital";
   showToast(`Switched active workspace to: ${hospName}`, "success");
   
   document.getElementById("userDropdownMenu")?.classList.add("hidden");
@@ -2035,6 +2068,7 @@ async function switchHospitalTenant(hosp, email, password = "Executive@2026!") {
   
   // Restart real-time listener scoped to new hospital
   startRealtimeSubscription();
+  checkPersistentReminders();
   
   // Refresh current page views
   await Promise.all([
@@ -2050,6 +2084,19 @@ async function switchHospitalTenant(hosp, email, password = "Executive@2026!") {
 // =============================================================
 async function initApp() {
   // Navigation & tabs are activated after session verification
+  initReminders({
+    getCurrentUser: () => currentUser,
+    getCurrentHospital: () => currentHospital,
+    openLead: (leadId) => openUpdateClientLead(leadId),
+    switchTab,
+    showToast,
+  });
+  initAdminReports({
+    onOpenLead: (leadId) => openUpdateClientLead(leadId),
+    onOpenLeadCreate: (phone, dir) => window.openLeadCreateWithPhone?.(phone, dir),
+    onToast: showToast,
+    getCurrentUser: () => currentUser,
+  });
 
   // 1. Navigation tabs
   document.querySelectorAll(".hummatic-nav-link").forEach(link => {
@@ -2332,6 +2379,9 @@ async function initApp() {
       } else if (val.includes("admin")) {
         updateLoginLogoByBranch("admin");
         if (loginHospSelect) loginHospSelect.value = "admin";
+      } else if (val.includes("edc") || val.includes("diagnostic")) {
+        updateLoginLogoByBranch("edc");
+        if (loginHospSelect) loginHospSelect.value = "edc";
       } else if (val.includes("santasa") || val.includes("hassan")) {
         updateLoginLogoByBranch("shh");
         if (loginHospSelect) loginHospSelect.value = "shh";
@@ -2644,6 +2694,7 @@ async function initApp() {
         setAuthState("AUTHENTICATED");
         startRealtimeSubscription();
         loadNotificationsAndReminders();
+        startPersistentReminderAlerts();
 
         const target = getInitialTab();
         if (target === "updateLead") {
@@ -2679,6 +2730,7 @@ async function initApp() {
         setAuthState("AUTHENTICATED");
         startRealtimeSubscription();
         loadNotificationsAndReminders();
+        startPersistentReminderAlerts();
         switchTab(getInitialTab());
       }
     }
@@ -3202,7 +3254,7 @@ async function loadNotificationsAndReminders() {
     }
 
     // 2. Fetch Live & Recent Telephony Calls
-    const targetHospId = currentUser?.hospital_id || (currentHospital === "SHH" ? "hosp-shh-fd72cfcc" : (currentHospital === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4"));
+    const targetHospId = currentUser?.hospital_id || getHospitalId(currentHospital);
     let callsQuery = supabase.from("calls").select("*");
     if (currentUser?.role !== "SUPER_ADMIN" && currentUser?.role !== "ADMIN") {
       callsQuery = callsQuery.eq("hospital_id", targetHospId);
@@ -3442,6 +3494,9 @@ let realtimeChannel = null;
 function startRealtimeSubscription() {
   startFollowupReminderMonitor();
   requestPushNotificationPermission();
+  subscribeRemindersRealtime(() => {
+    checkPersistentReminders();
+  });
 
   if (realtimeChannel) {
     try { supabase.removeChannel(realtimeChannel); } catch (e) {}
@@ -3606,6 +3661,7 @@ function startRealtimeSubscription() {
 
         syncLiveActiveCallBanner(callRow);
         refreshRealtimeCallViews(callRow);
+        checkPersistentReminders();
       }
     )
     .on(
@@ -3627,6 +3683,7 @@ function startRealtimeSubscription() {
 
         syncLiveActiveCallBanner(callRow);
         refreshRealtimeCallViews(callRow);
+        checkPersistentReminders();
       }
     )
     .subscribe();
@@ -3745,10 +3802,8 @@ let activeWaLead = null;
 
 function generateWhatsAppMessage(lead, type = "update") {
   const patientName = lead?.patient_name || "Patient";
-  const hospName = currentHospital === "SSM" 
-    ? "SSM Hospital" 
-    : (currentHospital === "SMH" ? "Santasa Mysore Hospital" : "Santasa Hassan Hospital");
-  const helpline = currentHospital === "SSM" ? "+91 80 4000 5000" : "+91 73536 05383";
+  const hospName = HOSPITAL_DIRECTORY[currentHospital]?.name || "SSM Hospital";
+  const helpline = HOSPITAL_DIRECTORY[currentHospital]?.defaultPhone || "+91 80 4000 5000";
 
   switch (type) {
     case "appointment": {
@@ -3835,7 +3890,7 @@ let adminAllLeads = [];
 let adminAllStaff = [];
 let adminAllCalls = [];
 let adminActiveSubTab = "overview";
-let adminGlobalScope = "ALL"; // ALL | SSM | SHH | SMH
+let adminGlobalScope = "ALL"; // ALL | SSM | SHH | SMH | EDC
 let adminLeadSearchQuery = "";
 let adminLeadBranchFilter = "ALL";
 let adminStaffSearchQuery = "";
@@ -3868,6 +3923,15 @@ const HOSPITAL_DIRECTORY = {
     badgeClass: "smh",
     defaultPhone: "+91 94484 33000",
     specialization: "Fertility, Embryology & Reproductive Genetics"
+  },
+  EDC: {
+    id: "hosp-edc-7a8b9c0d",
+    name: "Expert Diagnostic Center",
+    city: "Bangalore",
+    color: "#d97706",
+    badgeClass: "edc",
+    defaultPhone: "+91 80 4000 5000",
+    specialization: "Diagnostic Imaging, Pathology & Lab Services"
   }
 };
 
@@ -3892,7 +3956,8 @@ function switchAdminSubTab(targetTab) {
     staff: document.getElementById("adminPanelStaff"),
     leads: document.getElementById("adminPanelLeads"),
     telephony: document.getElementById("adminPanelTelephony"),
-    settings: document.getElementById("adminPanelSettings")
+    settings: document.getElementById("adminPanelSettings"),
+    reports: document.getElementById("adminPanelReports")
   };
 
   Object.entries(panels).forEach(([key, el]) => {
@@ -3905,6 +3970,10 @@ function switchAdminSubTab(targetTab) {
       el.classList.remove("active");
     }
   });
+
+  if (adminActiveSubTab === "reports") {
+    renderUnifiedAdminCenter("#adminReportsContainer", { scope: adminGlobalScope });
+  }
 }
 
 async function loadAdminDashboardData() {
@@ -3955,6 +4024,10 @@ async function loadAdminDashboardData() {
     renderAdminStaff();
     renderAdminLeads();
     renderAdminTelephony();
+    setAdminData({ leads: adminAllLeads, calls: adminAllCalls, staff: adminAllStaff });
+    if (adminActiveSubTab === "reports") {
+      renderUnifiedAdminCenter("#adminReportsContainer", { scope: adminGlobalScope, force: true });
+    }
   } catch (err) {
     console.error("Admin dashboard data load error:", err);
     showToast("Error loading administrative data: " + err.message, "error");
@@ -3998,7 +4071,7 @@ function renderAdminOverview() {
   if (callsSubEl) callsSubEl.textContent = `${scopeMissed} Missed • ${scopeCallbacks} Callback Done`;
   if (subtextEl) {
     subtextEl.textContent = adminGlobalScope === "ALL"
-      ? "Across 3 Hospital Tenants"
+      ? "Across 4 Hospital Tenants"
       : `Scope: ${HOSPITAL_DIRECTORY[adminGlobalScope]?.name || adminGlobalScope}`;
   }
 
@@ -4006,7 +4079,7 @@ function renderAdminOverview() {
   const matrixBody = document.getElementById("adminBranchComparisonTableBody");
   if (!matrixBody) return;
 
-  const branches = ["SSM", "SHH", "SMH"];
+  const branches = ["SSM", "SHH", "SMH", "EDC"];
   let rowsHtml = "";
 
   branches.forEach(code => {
@@ -4072,7 +4145,7 @@ function renderAdminOverview() {
         </div>
       </td>
       <td><span style="color: #0d9488;">${totalCalls}</span> synced (Galaxy A04e)</td>
-      <td><span class="badge-pill completed" style="font-size: 11px;">All 3 Active</span></td>
+      <td><span class="badge-pill completed" style="font-size: 11px;">All 4 Active</span></td>
     </tr>
   `;
 
@@ -4254,7 +4327,7 @@ function renderAdminTelephony() {
   }
 
   tbody.innerHTML = callsList.map(c => {
-    const branchCode = (c.hospital_id || "").includes("shh") ? "SHH" : ((c.hospital_id || "").includes("smh") ? "SMH" : "SSM");
+    const branchCode = (c.hospital_id || "").includes("edc") ? "EDC" : ((c.hospital_id || "").includes("shh") ? "SHH" : ((c.hospital_id || "").includes("smh") ? "SMH" : "SSM"));
     const meta = HOSPITAL_DIRECTORY[branchCode] || { name: branchCode, badgeClass: "ssm" };
     const isInc = (c.direction || "").toLowerCase().includes("in");
     const callStatus = c.status || "Completed";
@@ -4314,7 +4387,7 @@ function openAdminTransferLeadModal(lead) {
   }
   if (targetSelect) {
     const curCode = lead.hospital_code || "SSM";
-    const nextCode = curCode === "SSM" ? "SHH" : (curCode === "SHH" ? "SMH" : "SSM");
+    const nextCode = curCode === "SSM" ? "SHH" : (curCode === "SHH" ? "SMH" : (curCode === "SMH" ? "EDC" : "SSM"));
     targetSelect.value = nextCode;
   }
   if (reasonInput) reasonInput.value = "";
@@ -4340,6 +4413,9 @@ function initAdminDashboardListeners() {
       renderAdminStaff();
       renderAdminLeads();
       renderAdminTelephony();
+      if (adminActiveSubTab === "reports") {
+        renderUnifiedAdminCenter("#adminReportsContainer", { scope: adminGlobalScope });
+      }
       showToast(`Administrative scope set to: ${e.target.options[e.target.selectedIndex].text}`, "info");
     });
   }
@@ -4673,6 +4749,13 @@ function initAdminDashboardListeners() {
   if (smhSaveBtn) {
     smhSaveBtn.addEventListener("click", () => {
       showToast("Santasa Mysore Hospital settings saved successfully.", "success");
+    });
+  }
+
+  const edcSaveBtn = document.getElementById("btnSaveEdcCfg");
+  if (edcSaveBtn) {
+    edcSaveBtn.addEventListener("click", () => {
+      showToast("Expert Diagnostic Center settings saved successfully.", "success");
     });
   }
 }

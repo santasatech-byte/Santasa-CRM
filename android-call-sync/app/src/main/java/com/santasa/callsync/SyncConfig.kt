@@ -43,8 +43,21 @@ object SyncConfig {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    val HOSPITAL_IDS: Map<String, String> = mapOf(
+        "SSM" to "hosp-ssm-c13526e4",
+        "SHH" to "hosp-shh-fd72cfcc",
+        "SMH" to "hosp-smh-42546563",
+        "EDC" to "hosp-edc-7a8b9c0d"
+    )
+
+    fun resolveHospitalId(code: String): String =
+        HOSPITAL_IDS[code.uppercase(Locale.US)] ?: "hosp-ssm-c13526e4"
+
     fun getHospitalCode(context: Context): String =
         prefs(context).getString(KEY_HOSPITAL_CODE, "SSM") ?: "SSM"
+
+    fun getHospitalId(context: Context): String =
+        resolveHospitalId(getHospitalCode(context))
 
     fun setHospitalCode(context: Context, code: String) {
         prefs(context).edit().putString(KEY_HOSPITAL_CODE, code).apply()

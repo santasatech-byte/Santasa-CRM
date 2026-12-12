@@ -32,7 +32,7 @@ BEGIN
   v_path_parts := string_to_array(v_filename, '/');
   v_basename := v_path_parts[array_length(v_path_parts, 1)];
 
-  -- Determine hospital code from folder path (e.g. 'SSM', 'SHH', 'SMH')
+  -- Determine hospital code from folder path (e.g. 'SSM', 'SHH', 'SMH', 'EDC')
   IF array_length(v_path_parts, 1) > 1 THEN
     v_hospital_code := upper(v_path_parts[1]);
   ELSE
@@ -47,6 +47,8 @@ BEGIN
     v_hosp_id := 'hosp-shh-fd72cfcc';
   ELSIF v_hospital_code = 'SMH' THEN
     v_hosp_id := 'hosp-smh-42546563';
+  ELSIF v_hospital_code = 'EDC' THEN
+    v_hosp_id := 'hosp-edc-7a8b9c0d';
   ELSE
     v_hospital_code := 'SSM';
     v_hosp_id := 'hosp-ssm-c13526e4';
