@@ -1134,7 +1134,11 @@
 
           <!-- Admin Sub-Navigation Pills -->
           <div class="admin-tabs-nav">
-            <button class="admin-tab-btn active" data-admin-tab="overview">
+            <button class="admin-tab-btn active" data-admin-tab="reports">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <span>Control Center &amp; Reports</span>
+            </button>
+            <button class="admin-tab-btn" data-admin-tab="overview">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
               <span>Network Overview</span>
             </button>
@@ -1148,20 +1152,16 @@
             </button>
             <button class="admin-tab-btn" data-admin-tab="telephony">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-              <span>MacroDroid & Telephony</span>
+              <span>TechpGCallSync &amp; Telephony</span>
             </button>
             <button class="admin-tab-btn" data-admin-tab="settings">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
               <span>Branch Configuration</span>
             </button>
-            <button class="admin-tab-btn" data-admin-tab="reports">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-              <span>Reports &amp; Unified Center</span>
-            </button>
           </div>
 
           <!-- SUB-PANEL 1: NETWORK OVERVIEW -->
-          <div class="admin-tab-content active" id="adminPanelOverview">
+          <div class="admin-tab-content hidden" id="adminPanelOverview">
             <!-- 4 Admin Metrics KPI Cards -->
             <div class="kpi-cards-grid admin-kpis">
               <div class="kpi-card kpi-card-blue">
@@ -1216,7 +1216,7 @@
                       <th>Total Leads</th>
                       <th>In Progress</th>
                       <th>Consultations Done</th>
-                      <th>MacroDroid Status</th>
+                      <th>Sync Status</th>
                       <th>Tenant Switch</th>
                     </tr>
                   </thead>
@@ -1301,37 +1301,37 @@
             </div>
           </div>
 
-          <!-- SUB-PANEL 4: TELEPHONY & MACRODROID -->
+          <!-- SUB-PANEL 4: TELEPHONY & TECHPGCALLSYNC -->
           <div class="admin-tab-content hidden" id="adminPanelTelephony">
             <!-- Device Status Grid -->
             <div class="telephony-devices-grid">
               <div class="device-card">
                 <div class="device-header">
-                  <span class="device-badge active">● SYNC ACTIVE</span>
-                  <span class="device-model">Samsung Galaxy A04e</span>
+                  <span class="device-badge active">● 24/7 SYNC ACTIVE</span>
+                  <span class="device-model">TechpGCallSync Android App</span>
                 </div>
                 <div class="device-meta-row">
-                  <span class="device-meta-label">Storage Path:</span>
-                  <code>Internal storage/Recordings/Call</code>
+                  <span class="device-meta-label">Audio Source:</span>
+                  <code>MediaStore / OEM Auto-Record</code>
                 </div>
                 <div class="device-meta-row">
                   <span class="device-meta-label">Mapped Network:</span>
-                  <span class="tenant-pill all">All 4 Branches Active</span>
+                  <span class="tenant-pill all">All 4 Branches (Auth-Locked)</span>
                 </div>
                 <div class="device-meta-row">
-                  <span class="device-meta-label">Webhook Endpoint:</span>
-                  <code>/telephony/mobile-sync/call-log</code>
+                  <span class="device-meta-label">APK Download:</span>
+                  <a href="https://github.com/santasatech-byte/Santasa-CRM/releases/download/latest/TechpGCallSync.apk" target="_blank" rel="noopener" style="color:#0f766e;font-weight:700;">TechpGCallSync.apk</a>
                 </div>
               </div>
 
               <div class="device-card">
                 <div class="device-header">
                   <span class="device-badge live">● REALTIME GATEWAY</span>
-                  <span class="device-model">MacroDroid Cloud Webhook</span>
+                  <span class="device-model">Supabase Cloud Sync</span>
                 </div>
-                <p style="font-size: 13px; color: #475569; margin: 8px 0 12px;">Triggered on every incoming & outgoing call termination. Uploads MP3/AMR audio directly to Supabase Storage bucket.</p>
-                <button class="btn-demo-pill" id="btnTestMacroDroidWebhook" style="padding: 8px 12px; font-size: 12px; background: #0f766e; color: white;">
-                  ⚡ Send Test Call Webhook
+                <p style="font-size: 13px; color: #475569; margin: 8px 0 12px;">Triggered on every incoming, outgoing &amp; missed call via TechpGCallSync. Uploads call audio directly to Supabase Storage with zero-mismatch call IDs.</p>
+                <button class="btn-demo-pill" id="btnTestSyncWebhook" style="padding: 8px 12px; font-size: 12px; background: #0f766e; color: white;">
+                  ⚡ Send Test Call Sync
                 </button>
               </div>
             </div>
@@ -1471,7 +1471,7 @@
           </div>
 
           <!-- SUB-PANEL 6: UNIFIED REPORTS & CONTROL CENTER -->
-          <div class="admin-tab-content hidden" id="adminPanelReports">
+          <div class="admin-tab-content active" id="adminPanelReports">
             <div id="adminReportsContainer"></div>
           </div>
 
@@ -1678,7 +1678,7 @@
       <p id="callPatientPhone" style="font-family: var(--font-mono); font-weight: 700; color: #2ea892; margin: 6px 0 12px;">+91 0000000000</p>
       <div id="callTimer" style="font-family: var(--font-mono); font-size: 1.8rem; font-weight: 800; color: #e11d48; margin-bottom: 1rem;">00:00</div>
       <div style="font-size: 0.76rem; color: #64748b; margin-bottom: 1.5rem;">
-        <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #dc2626; margin-right: 4px;"></span> Automatic Recording & MacroDroid Sync Active
+        <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #dc2626; margin-right: 4px;"></span> Automatic Recording &amp; TechpGCallSync Active
       </div>
       <div>
         <button class="btn btn-primary" id="endCallBtn" style="background: #dc2626; width: 100%; padding: 0.75rem;">

@@ -412,13 +412,16 @@ function getInitialTab() {
   if (hash.includes("review")) return "reviews";
   if (hash.includes("dashboard") || hash.includes("home")) return "dashboard";
 
+  const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+
   // Fallback to persisted tab from localStorage
   const saved = localStorage.getItem("santasa_active_tab");
   if (saved && ["dashboard", "leads", "calls", "reviews", "reminders", "createLead", "admin"].includes(saved)) {
+    if (saved === "admin" && !isAdmin) return "dashboard";
     return saved;
   }
 
-  return "dashboard";
+  return isAdmin ? "admin" : "dashboard";
 }
 
 function switchTab(targetTab) {
@@ -2057,7 +2060,8 @@ async function loginUser(email, password) {
       window.location.hash = pending;
       handleHashRouting();
     } else {
-      const target = getInitialTab();
+      const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+      const target = isAdmin ? "admin" : getInitialTab();
       if (target === "updateLead") {
         handleHashRouting();
       } else {
@@ -3946,7 +3950,7 @@ function openWhatsAppWithPatient(phone, message, leadId, patientName) {
 let adminAllLeads = [];
 let adminAllStaff = [];
 let adminAllCalls = [];
-let adminActiveSubTab = "overview";
+let adminActiveSubTab = "reports";
 let adminGlobalScope = "ALL"; // ALL | SSM | SHH | SMH | EDC
 let adminLeadSearchQuery = "";
 let adminLeadBranchFilter = "ALL";
@@ -4668,12 +4672,12 @@ function initAdminDashboardListeners() {
     });
   }
 
-  // 9. MacroDroid Webhook Simulator Test
-  const testWebhookBtn = document.getElementById("btnTestMacroDroidWebhook");
+  // 9. TechpGCallSync Simulator Test
+  const testWebhookBtn = document.getElementById("btnTestSyncWebhook");
   if (testWebhookBtn) {
     testWebhookBtn.addEventListener("click", () => {
       testWebhookBtn.classList.add("spinning");
-      showToast("Simulating MacroDroid incoming webhook from Samsung Galaxy A04e...", "info");
+      showToast("Simulating TechpGCallSync incoming call event...", "info");
 
       setTimeout(() => {
         testWebhookBtn.classList.remove("spinning");
@@ -4685,7 +4689,7 @@ function initAdminDashboardListeners() {
         const timeEl = document.getElementById("activeCallTimer");
         if (banner && phoneEl) {
           phoneEl.textContent = simNumber;
-          if (timeEl) timeEl.textContent = "00:08 (Synced from Galaxy A04e)";
+          if (timeEl) timeEl.textContent = "00:08 (Synced via TechpGCallSync)";
           banner.classList.remove("hidden");
         }
 
@@ -4699,7 +4703,7 @@ function initAdminDashboardListeners() {
         });
 
         renderAdminTelephony();
-        showToast(`MacroDroid Webhook test successful! Call recorded from Internal storage/Recordings/Call.`, "success");
+        showToast("TechpGCallSync test successful! Call synced to CRM.", "success");
       }, 700);
     });
   }

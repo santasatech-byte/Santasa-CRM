@@ -813,6 +813,165 @@ function filterByScopeAndSearch(items, getPhoneOrText) {
   });
 }
 
+// Pure-JS STORE ZIP builder + Single/Bulk Recording Download helpers
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZipBlob(files) {
+  const enc = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const f of files) {
+    const nameBytes = enc.encode(f.name);
+    const data = f.data;
+    const crc = crc32(data);
+
+    const lh = new ArrayBuffer(30 + nameBytes.length);
+    const lv = new DataView(lh);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0x5421, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    new Uint8Array(lh, 30).set(nameBytes);
+
+    localParts.push(new Uint8Array(lh), data);
+
+    const ch = new ArrayBuffer(46 + nameBytes.length);
+    const cv = new DataView(ch);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0x5421, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    new Uint8Array(ch, 46).set(nameBytes);
+
+    centralParts.push(new Uint8Array(ch));
+    offset += 30 + nameBytes.length + data.length;
+  }
+
+  let centralSize = 0;
+  for (const c of centralParts) centralSize += c.length;
+  const eocd = new ArrayBuffer(22);
+  const ev = new DataView(eocd);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: "application/zip" });
+}
+
+function makeRecordingFilename(c, idx) {
+  const meta = getHospitalMeta(c);
+  const phone = (c.phone_number || "unknown").replace(/[^0-9]/g, "") || "unknown";
+  const ts = (c.started_at || c.created_at || "").slice(0, 19).replace(/[:T]/g, "-") || String(idx + 1);
+  const extMatch = (c.recording_url || "").match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
+  const ext = extMatch ? extMatch[1] : "m4a";
+  return `${meta.code}_${phone}_${ts}.${ext}`;
+}
+
+async function downloadSingleRecording(c, idx = 0) {
+  if (!c?.recording_url) return;
+  try {
+    const res = await fetch(c.recording_url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = makeRecordingFilename(c, idx);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    toast(`Download failed: ${err.message}`, "error");
+  }
+}
+
+async function downloadBulkRecordingsZip(callsList, scopeLabel = "ALL", statusEl = null) {
+  const valid = (callsList || []).filter((c) => Boolean(c.recording_url));
+  if (!valid.length) {
+    toast("No call recordings selected or available.", "error");
+    return;
+  }
+  const files = [];
+  let done = 0;
+  const BATCH = 5;
+  for (let i = 0; i < valid.length; i += BATCH) {
+    const chunk = valid.slice(i, i + BATCH);
+    const results = await Promise.all(
+      chunk.map(async (c, offset) => {
+        try {
+          const r = await fetch(c.recording_url);
+          if (!r.ok) return null;
+          const buf = await r.arrayBuffer();
+          return { name: makeRecordingFilename(c, i + offset), data: new Uint8Array(buf) };
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const item of results) if (item) files.push(item);
+    done += chunk.length;
+    if (statusEl) statusEl.textContent = `Fetching ${done}/${valid.length} recordings...`;
+  }
+  if (!files.length) {
+    if (statusEl) statusEl.textContent = "";
+    toast("Could not fetch recording files for ZIP.", "error");
+    return;
+  }
+  const zipBlob = buildZipBlob(files);
+  const url = URL.createObjectURL(zipBlob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${scopeLabel}_Recordings_${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  if (statusEl) statusEl.textContent = `Downloaded ${files.length} recordings (.zip)`;
+  toast(`Downloaded ${files.length} call recordings as ZIP.`, "success");
+}
+
 function renderUnifiedCallsPanel(recordingsOnly = false) {
   let rows = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
   if (recordingsOnly) {
@@ -821,16 +980,21 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
   if (!rows.length) {
     return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No ${recordingsOnly ? "call recordings" : "calls"} match the current filter.</p></div>`;
   }
-  const trs = rows
-    .slice(0, 150)
+  const displayed = rows.slice(0, 150);
+  const recRows = displayed.filter((c) => Boolean(c.recording_url));
+  const trs = displayed
     .map((c, idx) => {
       const meta = getHospitalMeta(c);
       const inc = isIncomingCall(c);
       const audioHtml = c.recording_url
-        ? `<audio controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:28px;width:185px;"></audio>`
+        ? `<div style="display:flex;align-items:center;gap:6px;"><audio controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:28px;width:170px;"></audio><button class="sar-btn sar-btn-sm sar-u-dl" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}" title="Download Recording">⬇</button></div>`
         : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
+      const chkCell = recordingsOnly
+        ? `<td><input type="checkbox" class="sar-rec-chk" data-idx="${idx}" /></td>`
+        : "";
       return `
       <tr>
+        ${chkCell}
         <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(c.started_at || c.created_at))}</td>
         <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
         <td style="font-weight:600;">${escapeHtml(c.patient_name || "Direct Line")}</td>
@@ -850,12 +1014,23 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
     })
     .join("");
 
+  const bulkBar = recRows.length
+    ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        ${recordingsOnly ? `<button class="sar-btn sar-btn-sm" id="sarBulkDlSelectedBtn">⬇ Download Selected (.zip)</button>` : ""}
+        <button class="sar-btn sar-btn-sm sar-btn-primary" id="sarBulkDlAllBtn">📦 Bulk Download All (${recRows.length}) (.zip)</button>
+        <span id="sarBulkDlStatus" style="font-size:12px;color:#0f766e;font-weight:600;"></span>
+      </div>`
+    : "";
+
   return `
     <div class="content-card">
-      <div class="section-heading-teal"><span class="teal-bar"></span><h2>${recordingsOnly ? "Call Recordings" : "All Network Calls"} (${rows.length})</h2></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:0.75rem;">
+        <div class="section-heading-teal" style="margin-bottom:0;"><span class="teal-bar"></span><h2>${recordingsOnly ? "Call Recordings" : "All Network Calls"} (${rows.length})</h2></div>
+        ${bulkBar}
+      </div>
       <div class="table-responsive">
         <table class="hummatic-table">
-          <thead><tr><th>Time</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Direction</th><th>Duration</th><th>Status</th><th>Audio</th><th>Actions</th></tr></thead>
+          <thead><tr>${recordingsOnly ? `<th><input type="checkbox" id="sarRecSelectAll" title="Select All" /></th>` : ""}<th>Time</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Direction</th><th>Duration</th><th>Status</th><th>Audio</th><th>Actions</th></tr></thead>
           <tbody>${trs}</tbody>
         </table>
       </div>
@@ -1088,6 +1263,36 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
           });
         }
       });
+    });
+    bodyEl.querySelectorAll(".sar-u-dl").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const isRec = btn.getAttribute("data-kind") === "rec";
+        const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
+        const filtered = isRec ? list.filter((c) => Boolean(c.recording_url)) : list;
+        const idx = Number(btn.getAttribute("data-idx"));
+        if (filtered[idx]) downloadSingleRecording(filtered[idx], idx);
+      });
+    });
+    bodyEl.querySelector("#sarRecSelectAll")?.addEventListener("change", (e) => {
+      const checked = e.target.checked;
+      bodyEl.querySelectorAll(".sar-rec-chk").forEach((cb) => {
+        cb.checked = checked;
+      });
+    });
+    bodyEl.querySelector("#sarBulkDlSelectedBtn")?.addEventListener("click", () => {
+      const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`).filter((c) => Boolean(c.recording_url));
+      const selected = [];
+      bodyEl.querySelectorAll(".sar-rec-chk:checked").forEach((cb) => {
+        const c = list[Number(cb.getAttribute("data-idx"))];
+        if (c) selected.push(c);
+      });
+      downloadBulkRecordingsZip(selected, _state.unifiedScope, bodyEl.querySelector("#sarBulkDlStatus"));
+    });
+    bodyEl.querySelector("#sarBulkDlAllBtn")?.addEventListener("click", () => {
+      const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`)
+        .filter((c) => Boolean(c.recording_url))
+        .slice(0, 150);
+      downloadBulkRecordingsZip(list, _state.unifiedScope, bodyEl.querySelector("#sarBulkDlStatus"));
     });
     bodyEl.querySelectorAll(".sar-u-wa-lead").forEach((btn) => {
       btn.addEventListener("click", () => {
