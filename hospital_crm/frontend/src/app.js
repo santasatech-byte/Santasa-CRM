@@ -4057,6 +4057,7 @@ async function loadAdminDashboardData() {
     const { data: leads, error: leadsErr } = await supabase
       .from("leads")
       .select("*")
+      .order("updated_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false });
     if (!leadsErr && leads) {
       adminAllLeads = leads;
@@ -4075,6 +4076,7 @@ async function loadAdminDashboardData() {
     const { data: calls, error: callsErr } = await supabase
       .from("calls")
       .select("*")
+      .order("updated_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false });
     if (!callsErr && calls) {
       adminAllCalls = calls;
@@ -4780,7 +4782,8 @@ function initAdminDashboardListeners() {
       const { data: updatedCalls } = await supabase
         .from("calls")
         .select("*")
-        .order("created_at", { ascending: false });
+        .order("updated_at", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false });
       if (updatedCalls) {
         adminAllCalls = updatedCalls;
         renderAdminTelephony();
