@@ -508,14 +508,14 @@ async function loadDashboardData() {
     // ── Missed Calls KPI (Real telephony + Scheduled followups) ──
     let missedTelephonyCount = 0;
     try {
-      const hospId = currentHospital === "SHH" ? "hosp-shh-fd72cfcc" : (currentHospital === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4");
+      const hospId = getHospitalId();
       const { data: dbMissed, error: mErr } = await supabase
         .from("calls")
         .select("id, status")
         .eq("hospital_id", hospId)
         .or("status.ilike.%miss%,status.ilike.%not answered%,status.ilike.%reject%");
       if (!mErr && dbMissed) {
-        missedTelephonyCount = dbMissed.length;
+        missedTelephonyCount = dbMissed.filter(c => isPendingMissedCall(c.status)).length;
       }
     } catch (e) {
       console.warn("Could not load missed calls count from calls:", e);
@@ -523,7 +523,7 @@ async function loadDashboardData() {
 
     const callsData = await apiRequest("/followups/scheduled-calls").catch(() => []);
     const scheduledMissed = Array.isArray(callsData)
-      ? callsData.filter(c => (c.status || c.call_status || "").toLowerCase().includes("miss")).length
+      ? callsData.filter(c => isPendingMissedCall(c.status || c.call_status)).length
       : 0;
     const totalMissed = missedTelephonyCount + scheduledMissed;
 
@@ -599,6 +599,32 @@ function renderTodayLeadsTable(leads) {
 
 let phoneCallCountsMap = {};
 
+function getHospitalId(hospCode = currentHospital) {
+  if (hospCode === "SHH") return "hosp-shh-fd72cfcc";
+  if (hospCode === "SMH") return "hosp-smh-42546563";
+  return "hosp-ssm-c13526e4";
+}
+
+function isCallbackStatus(status) {
+  return (status || "").toLowerCase().includes("callback");
+}
+
+function isPendingMissedCall(status) {
+  const s = (status || "").toLowerCase();
+  if (!s || s.includes("callback") || s.includes("done")) return false;
+  return s.includes("miss") || s.includes("not answered") || s.includes("reject");
+}
+
+function getCallStatusBadgeHtml(status) {
+  if (!status) return "";
+  const s = status.toLowerCase();
+  let cls = "completed";
+  if (s.includes("in progress") || s.includes("ring")) cls = "in-progress";
+  else if (isCallbackStatus(s)) cls = "converted";
+  else if (isPendingMissedCall(s)) cls = "invalid";
+  return `<span class="badge-pill ${cls}" style="font-size: 11px; white-space: nowrap;">${escapeHtml(status)}</span>`;
+}
+
 function updatePhoneCallCounts(callsList) {
   if (!Array.isArray(callsList)) return;
   phoneCallCountsMap = {}; // Reset counts to prevent inflation on refresh
@@ -607,13 +633,25 @@ function updatePhoneCallCounts(callsList) {
     const core10 = raw.replace(/\D/g, "").slice(-10);
     if (!core10 || core10.length < 10) return;
     if (!phoneCallCountsMap[core10]) {
-      phoneCallCountsMap[core10] = { total: 0, incoming: 0, outgoing: 0 };
+      phoneCallCountsMap[core10] = {
+        total: 0,
+        incoming: 0,
+        outgoing: 0,
+        missed: 0,
+        callback: 0,
+        latestStatus: c.status || ""
+      };
     }
     phoneCallCountsMap[core10].total += 1;
     if ((c.direction || "").toLowerCase().includes("in")) {
       phoneCallCountsMap[core10].incoming += 1;
     } else {
       phoneCallCountsMap[core10].outgoing += 1;
+    }
+    if (isCallbackStatus(c.status)) {
+      phoneCallCountsMap[core10].callback += 1;
+    } else if (isPendingMissedCall(c.status)) {
+      phoneCallCountsMap[core10].missed += 1;
     }
   });
 }
@@ -628,8 +666,11 @@ async function loadLeadsData() {
   }
 
   try {
-    const hospId = currentHospital === "SHH" ? "hosp-shh-fd72cfcc" : (currentHospital === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4");
-    let callsQuery = supabase.from("calls").select("phone_number, normalized_phone, direction");
+    const hospId = getHospitalId();
+    let callsQuery = supabase
+      .from("calls")
+      .select("phone_number, normalized_phone, direction, status, started_at")
+      .order("started_at", { ascending: false });
     const isSuperAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
     if (!isSuperAdmin || currentHospital !== "ALL") {
       callsQuery = callsQuery.eq("hospital_id", hospId);
@@ -676,9 +717,15 @@ function renderAssignedLeadsTable(leads) {
     const phone = l.primary_phone || l.normalized_phone || '';
     const core10 = phone.replace(/\D/g, "").slice(-10);
     const stats = phoneCallCountsMap[core10];
+    const extraTags = [
+      stats?.missed > 0 ? `${stats.missed} Missed` : "",
+      stats?.callback > 0 ? `${stats.callback} CB` : ""
+    ].filter(Boolean).join(" • ");
+    const callPillTitle = stats ? `${stats.total} total calls (${stats.incoming} In • ${stats.outgoing} Out${extraTags ? ` • ${extraTags}` : ""})` : "";
     const callPill = (stats && stats.total > 0)
-      ? `<span class="badge-pill" style="font-size: 10px; padding: 1px 6px; border-radius: 10px; font-weight: 600; background: #e0f2fe; color: #0369a1; white-space: nowrap; margin-left: 4px;" title="${stats.total} total calls (${stats.incoming} In • ${stats.outgoing} Out)">📞 ${stats.total} call${stats.total > 1 ? 's' : ''} (${stats.incoming} In • ${stats.outgoing} Out)</span>`
+      ? `<span class="badge-pill" style="font-size: 10px; padding: 1px 6px; border-radius: 10px; font-weight: 600; background: #e0f2fe; color: #0369a1; white-space: nowrap; margin-left: 4px;" title="${callPillTitle}">📞 ${stats.total} call${stats.total > 1 ? 's' : ''} (${stats.incoming} In • ${stats.outgoing} Out${extraTags ? ` • ${extraTags}` : ''})</span>`
       : '';
+    const latestCallStatus = stats?.latestStatus || (l.destination_number ? 'Answered' : '');
 
     return `
       <tr data-lead-id="${l.id}">
@@ -696,7 +743,7 @@ function renderAssignedLeadsTable(leads) {
             ${callPill}
           </div>
         </td>
-        <td>${escapeHtml(l.destination_number ? 'Answered' : '')}</td>
+        <td>${getCallStatusBadgeHtml(latestCallStatus)}</td>
         <td>${escapeHtml(l.patient_type || 'Digital Patient')}</td>
         <td>${consultDate}</td>
         <td>${escapeHtml(l.surgery_requirement || '')}</td>
@@ -797,12 +844,48 @@ async function openLeadActionDrawer(leadId) {
     statusEl.className = `drawer-status-badge ${getStatusClass(lead.lead_status)}`;
   }
 
-  // Check if lead has an attached recording from mobile sync or telephony
+  // Check if lead has an attached recording from mobile sync or telephony,
+  // falling back to latest recorded call in `calls` table for this lead/phone.
   if (lead.recording_url && audioPlayer && audioSec) {
     audioPlayer.src = lead.recording_url;
     audioSec.classList.remove("hidden");
-  } else if (audioSec) {
-    audioSec.classList.add("hidden");
+  } else {
+    if (audioSec) audioSec.classList.add("hidden");
+    if (audioPlayer) audioPlayer.removeAttribute("src");
+
+    if (audioPlayer && audioSec) {
+      (async () => {
+        try {
+          const targetHospId = lead.hospital_id || getHospitalId(lead.hospital_code || currentHospital);
+          const rawPhone = lead.primary_phone || lead.normalized_phone || "";
+          const corePhone = rawPhone.replace(/\D/g, "").slice(-10);
+          let query = supabase
+            .from("calls")
+            .select("recording_url, started_at, created_at")
+            .eq("hospital_id", targetHospId)
+            .not("recording_url", "is", null)
+            .neq("recording_url", "");
+          if (corePhone && corePhone.length >= 10) {
+            query = query.or(`phone_number.ilike.%${corePhone}%,normalized_phone.ilike.%${corePhone}%,lead_id.eq.${lead.id}`);
+          } else {
+            query = query.eq("lead_id", lead.id);
+          }
+          const { data: matchedCalls, error: recErr } = await query
+            .order("started_at", { ascending: false })
+            .limit(1);
+          if (!recErr && matchedCalls && matchedCalls[0]?.recording_url) {
+            const recUrl = matchedCalls[0].recording_url;
+            lead.recording_url = recUrl; // Cache on lead object
+            if (drawer && drawer.dataset.leadId === String(leadId)) {
+              audioPlayer.src = recUrl;
+              audioSec.classList.remove("hidden");
+            }
+          }
+        } catch (recEx) {
+          console.warn("Could not load fallback call recording for drawer:", recEx);
+        }
+      })();
+    }
   }
 
   if (drawer) drawer.classList.remove("hidden");
@@ -863,19 +946,27 @@ async function handleCreateLeadSubmit(e) {
       body: payload
     });
 
-    // Check if audio recording file was attached
+    // Check if audio recording file was attached and upload directly to Supabase Storage
     const audioInput = document.getElementById("inputFormRecordingFile");
     if (audioInput && audioInput.files && audioInput.files[0]) {
-      const formData = new FormData();
-      formData.append("phone_number", contactNumber);
-      formData.append("duration_seconds", "60");
-      formData.append("direction", document.getElementById("inputFormDirection").value || "Incoming");
-      formData.append("file", audioInput.files[0]);
-      await fetch(`${API_BASE}/telephony/mobile-sync/call-log`, {
-        method: "POST",
-        headers: { "Authorization": `Bearer ${authToken}` },
-        body: formData
-      }).catch(err => console.warn("Recording upload error:", err));
+      try {
+        const recFile = audioInput.files[0];
+        const ext = (recFile.name.split(".").pop() || "m4a").toLowerCase();
+        const core10 = contactNumber.replace(/\D/g, "").slice(-10) || "lead";
+        const hospFolder = (currentHospital && currentHospital !== "ALL") ? currentHospital : "SSM";
+        const filePath = `${hospFolder}/${core10}_${Date.now()}.${ext}`;
+        const { error: upErr } = await supabase.storage
+          .from("santasa-recordings")
+          .upload(filePath, recFile, {
+            upsert: false,
+            contentType: recFile.type || "audio/mp4"
+          });
+        if (upErr) {
+          console.warn("Recording upload error:", upErr);
+        }
+      } catch (err) {
+        console.warn("Recording upload error:", err);
+      }
     }
 
     showToast(`Lead created successfully: ${created.patient_name}`, "success");
@@ -1421,14 +1512,14 @@ async function loadCallNotifications() {
     const calls = await apiRequest("/followups/scheduled-calls?limit=150").catch(() => []);
     allScheduledCalls = calls || [];
 
-    // Also fetch real telephony missed and not answered calls from Supabase
+    // Also fetch real telephony missed, not answered, and callback calls from Supabase
     try {
-      const hospId = currentHospital === "SHH" ? "hosp-shh-fd72cfcc" : (currentHospital === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4");
+      const hospId = getHospitalId();
       const { data: dbMissed, error: mErr } = await supabase
         .from("calls")
         .select("id, phone_number, normalized_phone, started_at, direction, status, lead_id")
         .eq("hospital_id", hospId)
-        .or("status.ilike.%miss%,status.ilike.%not answered%,status.ilike.%reject%")
+        .or("status.ilike.%miss%,status.ilike.%not answered%,status.ilike.%reject%,status.ilike.%callback%")
         .order("started_at", { ascending: false })
         .limit(100);
 
@@ -2078,10 +2169,11 @@ async function initApp() {
   function applyLeadFilters(autoClose = false) {
     const statusVal = document.getElementById("filterLeadStatus")?.value || "";
     const typeVal = document.getElementById("filterPatientType")?.value || "";
+    const callStatusVal = document.getElementById("filterCallStatus")?.value || "";
     const fromDate = document.getElementById("filterFromDate")?.value || "";
     const toDate = document.getElementById("filterToDate")?.value || "";
 
-    const hasActiveFilters = Boolean(statusVal || typeVal || fromDate || toDate);
+    const hasActiveFilters = Boolean(statusVal || typeVal || callStatusVal || fromDate || toDate);
     if (activeFilterBadge) {
       activeFilterBadge.classList.toggle("hidden", !hasActiveFilters);
     }
@@ -2094,6 +2186,14 @@ async function initApp() {
         if (!lStat.includes(fStat) && !fStat.includes(lStat)) return false;
       }
       if (typeVal && l.patient_type !== typeVal) return false;
+      if (callStatusVal) {
+        const phone = l.primary_phone || l.normalized_phone || "";
+        const core10 = phone.replace(/\D/g, "").slice(-10);
+        const latestCallStatus = phoneCallCountsMap[core10]?.latestStatus || (l.destination_number ? "Answered" : "");
+        const cStat = normalize(latestCallStatus);
+        const fcStat = normalize(callStatusVal);
+        if (!cStat || (!cStat.includes(fcStat) && !fcStat.includes(cStat))) return false;
+      }
       if (fromDate && l.created_at && l.created_at.slice(0, 10) < fromDate) return false;
       if (toDate && l.created_at && l.created_at.slice(0, 10) > toDate) return false;
       return true;
@@ -2112,6 +2212,7 @@ async function initApp() {
   if (filterForm) {
     document.getElementById("filterLeadStatus")?.addEventListener("change", () => applyLeadFilters(false));
     document.getElementById("filterPatientType")?.addEventListener("change", () => applyLeadFilters(false));
+    document.getElementById("filterCallStatus")?.addEventListener("change", () => applyLeadFilters(false));
     document.getElementById("filterFromDate")?.addEventListener("change", () => applyLeadFilters(false));
     document.getElementById("filterToDate")?.addEventListener("change", () => applyLeadFilters(false));
 
@@ -2150,6 +2251,10 @@ async function initApp() {
   const inCallEditBtn = document.getElementById("activeCallEditLeadBtn");
   if (inCallEditBtn) {
     inCallEditBtn.addEventListener("click", () => {
+      if (activeCallLeadId) {
+        openUpdateClientLead(activeCallLeadId);
+        return;
+      }
       switchTab("createLead");
       const phoneText = document.getElementById("activeCallPhone")?.textContent || "";
       const contactInput = document.getElementById("inputFormContactNumber");
@@ -2161,6 +2266,10 @@ async function initApp() {
   if (inCallDismissBtn) {
     inCallDismissBtn.addEventListener("click", () => {
       document.getElementById("liveActiveCallBanner")?.classList.add("hidden");
+      if (activeCallTimerInterval) {
+        clearInterval(activeCallTimerInterval);
+        activeCallTimerInterval = null;
+      }
     });
   }
 
@@ -3447,50 +3556,185 @@ function startRealtimeSubscription() {
         renderNotificationItems();
       }
     )
-    // 3. Telephony Calls Real-time Events (Incoming / MacroDroid sync)
+    // 3. Telephony Calls Real-time Events (Incoming / Outgoing / Recording Sync)
     .on(
       "postgres_changes",
       {
         event: "INSERT",
         schema: "public",
         table: "calls",
-        filter: `hospital_id=eq.${currentUser?.hospital_id || (currentHospital === "SHH" ? "hosp-shh-fd72cfcc" : (currentHospital === "SMH" ? "hosp-smh-42546563" : "hosp-ssm-c13526e4"))}`,
+        filter: `hospital_id=eq.${currentUser?.hospital_id || getHospitalId()}`,
       },
       (payload) => {
-        const isMissed = (payload.new.status || "").toLowerCase().includes("miss");
-        const callerName = payload.new.patient_name || payload.new.phone_number || "Caller";
-        showToast(isMissed ? `🚨 Missed Call from ${callerName}` : `📞 Telephony Call Logged: ${callerName}`, isMissed ? "error" : "info");
+        const callRow = payload.new || {};
+        const isMissed = isPendingMissedCall(callRow.status);
+        const callerName = callRow.patient_name || callRow.phone_number || "Caller";
+        if (callRow.status === "In Progress") {
+          showToast(`📞 Live Call in Progress: ${callerName}`, "info");
+        } else {
+          showToast(isMissed ? `🚨 Missed Call from ${callerName}` : `📞 Telephony Call Logged: ${callerName}`, isMissed ? "error" : "info");
+        }
         playNotificationChime();
         sendPushNotification(isMissed ? `🚨 Missed Call from ${callerName}` : `📞 Telephony Call: ${callerName}`, {
-          body: `Hospital: ${currentHospital} | Duration: ${payload.new.duration || 0}s | ${payload.new.status || 'Received'}`,
+          body: `Hospital: ${currentHospital} | Duration: ${callRow.duration || 0}s | ${callRow.status || 'Received'}`,
           data: { tab: "calls" }
         });
 
         notificationItems.unshift({
-          id: `call-${payload.new.id}`,
-          rawId: payload.new.id,
-          leadId: payload.new.lead_id,
+          id: `call-${callRow.id}`,
+          rawId: callRow.id,
+          leadId: callRow.lead_id,
           category: isMissed ? "calls" : "history",
           type: "call",
-          badgeText: isMissed ? "Missed Call" : "Received Call",
+          badgeText: isMissed ? "Missed Call" : (callRow.status || "Received Call"),
           badgeClass: isMissed ? "call" : "history",
-          title: `${isMissed ? '🚨 Missed Call' : '📞 Call Received'}: ${callerName}`,
-          description: `Duration: ${payload.new.duration || 0}s • ${payload.new.notes || 'Telephony Gateway'}`,
-          timestamp: payload.new.created_at || new Date().toISOString(),
+          title: `${isMissed ? '🚨 Missed Call' : '📞 Call'}: ${callerName}`,
+          description: `Duration: ${callRow.duration || 0}s • ${callRow.notes || callRow.status || 'Telephony Gateway'}`,
+          timestamp: callRow.created_at || new Date().toISOString(),
           patientName: callerName,
-          phone: payload.new.phone_number || "",
+          phone: callRow.phone_number || "",
           read: false,
           actions: [
-            { label: "📞 Return Call", action: "dialNumber", phone: payload.new.phone_number },
-            { label: "💬 WhatsApp", action: "whatsapp", phone: payload.new.phone_number, name: callerName },
-            { label: "✔ Read", action: "markRead", notifId: `call-${payload.new.id}` }
+            { label: "📞 Return Call", action: "dialNumber", phone: callRow.phone_number },
+            { label: "💬 WhatsApp", action: "whatsapp", phone: callRow.phone_number, name: callerName },
+            { label: "✔ Read", action: "markRead", notifId: `call-${callRow.id}` }
           ]
         });
         updateNotificationBadges();
         renderNotificationItems();
+
+        syncLiveActiveCallBanner(callRow);
+        refreshRealtimeCallViews(callRow);
+      }
+    )
+    .on(
+      "postgres_changes",
+      {
+        event: "UPDATE",
+        schema: "public",
+        table: "calls",
+        filter: `hospital_id=eq.${currentUser?.hospital_id || getHospitalId()}`,
+      },
+      (payload) => {
+        const callRow = payload.new || {};
+        const oldRow = payload.old || {};
+        const callerName = callRow.patient_name || callRow.phone_number || "Caller";
+
+        if (callRow.recording_url && callRow.recording_url !== oldRow.recording_url) {
+          showToast(`🎙️ Call recording synced for ${callerName}`, "success");
+        }
+
+        syncLiveActiveCallBanner(callRow);
+        refreshRealtimeCallViews(callRow);
       }
     )
     .subscribe();
+}
+
+let activeCallId = null;
+let activeCallLeadId = null;
+
+function syncLiveActiveCallBanner(callRow) {
+  const banner = document.getElementById("liveActiveCallBanner");
+  if (!banner || !callRow) return;
+
+  if (callRow.status === "In Progress") {
+    activeCallId = callRow.id;
+    const rawPhone = callRow.phone_number || callRow.normalized_phone || "";
+    const core10 = rawPhone.replace(/\D/g, "").slice(-10);
+    const matchedLead = liveLeads.find(l =>
+      (callRow.lead_id && l.id === callRow.lead_id) ||
+      (core10 && (l.primary_phone || l.normalized_phone || "").replace(/\D/g, "").slice(-10) === core10)
+    );
+    activeCallLeadId = callRow.lead_id || matchedLead?.id || null;
+
+    const typeEl = document.getElementById("activeCallTypeLabel");
+    const phoneEl = document.getElementById("activeCallPhone");
+    const patientEl = document.getElementById("activeCallPatient");
+    const timerEl = document.getElementById("activeCallTimer");
+    const isOut = (callRow.direction || "").toLowerCase().includes("out");
+
+    if (typeEl) typeEl.textContent = isOut ? "LIVE OUTGOING" : "LIVE INCOMING";
+    if (phoneEl) phoneEl.textContent = rawPhone || "Unknown";
+    if (patientEl) patientEl.textContent = callRow.patient_name || matchedLead?.patient_name || "In-Call Lead";
+
+    if (activeCallTimerInterval) clearInterval(activeCallTimerInterval);
+    const startedMs = callRow.started_at ? new Date(callRow.started_at).getTime() : Date.now();
+    const updateTimer = () => {
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+      const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+      const ss = String(elapsedSec % 60).padStart(2, "0");
+      if (timerEl) timerEl.textContent = `${mm}:${ss}`;
+    };
+    updateTimer();
+    activeCallTimerInterval = setInterval(updateTimer, 1000);
+    banner.classList.remove("hidden");
+  } else if (!activeCallId || activeCallId === callRow.id) {
+    activeCallId = null;
+    activeCallLeadId = null;
+    if (activeCallTimerInterval) {
+      clearInterval(activeCallTimerInterval);
+      activeCallTimerInterval = null;
+    }
+    banner.classList.add("hidden");
+  }
+}
+
+async function refreshRealtimeCallViews(callRow) {
+  try {
+    const hospId = getHospitalId();
+    const isSuperAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+    let callsQuery = supabase
+      .from("calls")
+      .select("id, phone_number, normalized_phone, direction, status, started_at, lead_id, recording_url")
+      .order("started_at", { ascending: false })
+      .limit(1000);
+    if (!isSuperAdmin || currentHospital !== "ALL") {
+      callsQuery = callsQuery.eq("hospital_id", hospId);
+    }
+    const { data: callsData } = await callsQuery;
+    if (Array.isArray(callsData)) {
+      updatePhoneCallCounts(callsData);
+      if (liveLeads.length > 0) {
+        renderAssignedLeadsTable(filteredLeads);
+      }
+
+      const missedTelephonyCount = callsData.filter(c => isPendingMissedCall(c.status)).length;
+      const scheduledData = await apiRequest("/followups/scheduled-calls").catch(() => []);
+      const scheduledMissed = Array.isArray(scheduledData)
+        ? scheduledData.filter(c => isPendingMissedCall(c.status || c.call_status)).length
+        : 0;
+      const kpiMissed = document.getElementById("kpiMissedCalls");
+      if (kpiMissed) kpiMissed.textContent = missedTelephonyCount + scheduledMissed;
+      updateNavBadge("navCallsBadge", (Array.isArray(scheduledData) ? scheduledData.length : 0) + missedTelephonyCount);
+    }
+
+    // Update open Quick Action Drawer audio if recording just arrived for that lead
+    if (callRow && callRow.recording_url) {
+      const drawer = document.getElementById("leadActionDrawerModal");
+      const audioSec = document.getElementById("drawerAudioSection");
+      const audioPlayer = document.getElementById("drawerAudioPlayer");
+      if (drawer && !drawer.classList.contains("hidden") && audioSec && audioPlayer &&
+          callRow.lead_id && drawer.dataset.leadId === String(callRow.lead_id)) {
+        audioPlayer.src = callRow.recording_url;
+        audioSec.classList.remove("hidden");
+      }
+    }
+
+    // Keep admin telephony/overview views fresh if loaded
+    if (Array.isArray(adminAllCalls) && callRow && callRow.id) {
+      const existingIdx = adminAllCalls.findIndex(c => c.id === callRow.id);
+      if (existingIdx !== -1) {
+        adminAllCalls[existingIdx] = callRow;
+      } else {
+        adminAllCalls.unshift(callRow);
+      }
+      renderAdminOverview();
+      renderAdminTelephony();
+    }
+  } catch (err) {
+    console.warn("Realtime call refresh error:", err);
+  }
 }
 
 // =============================================================
@@ -3731,21 +3975,26 @@ function renderAdminOverview() {
     return st.includes("convert") || st.includes("won") || st.includes("admission") || st.includes("surgery") || st.includes("treatment");
   }).length;
 
-  const totalCalls = (adminGlobalScope === "ALL")
-    ? (adminAllCalls.length || 28)
-    : (adminAllCalls.filter(c => c.hospital_id?.includes(adminGlobalScope.toLowerCase())).length || 10);
+  const scopedCalls = (adminGlobalScope === "ALL")
+    ? adminAllCalls
+    : adminAllCalls.filter(c => c.hospital_id?.toLowerCase().includes(adminGlobalScope.toLowerCase()));
+  const totalCalls = scopedCalls.length;
+  const scopeMissed = scopedCalls.filter(c => isPendingMissedCall(c.status)).length;
+  const scopeCallbacks = scopedCalls.filter(c => isCallbackStatus(c.status)).length;
 
   // Update KPI counters
   const totalLeadsEl = document.getElementById("adminKpiTotalLeads");
   const todayLeadsEl = document.getElementById("adminKpiTodayLeads");
   const convertedEl = document.getElementById("adminKpiConverted");
   const callsEl = document.getElementById("adminKpiCallsSynced");
+  const callsSubEl = document.getElementById("adminKpiCallsSyncedSub");
   const subtextEl = document.getElementById("adminKpiTotalLeadsSub");
 
   if (totalLeadsEl) totalLeadsEl.textContent = filtered.length;
   if (todayLeadsEl) todayLeadsEl.textContent = todayCount;
   if (convertedEl) convertedEl.textContent = convertedCount;
   if (callsEl) callsEl.textContent = totalCalls;
+  if (callsSubEl) callsSubEl.textContent = `${scopeMissed} Missed • ${scopeCallbacks} Callback Done`;
   if (subtextEl) {
     subtextEl.textContent = adminGlobalScope === "ALL"
       ? "Across 3 Hospital Tenants"
@@ -3769,8 +4018,10 @@ function renderAdminOverview() {
     }).length;
     const bActive = bTotal - bConverted;
     const rate = bTotal > 0 ? Math.round((bConverted / bTotal) * 100) : 0;
-    const bStaff = adminAllStaff.filter(s => s.hospital_code === code).length;
-    const bCalls = adminAllCalls.filter(c => c.hospital_id?.includes(code.toLowerCase())).length || (code === "SSM" ? 14 : (code === "SHH" ? 9 : 5));
+    const branchCalls = adminAllCalls.filter(c => c.hospital_id?.toLowerCase().includes(code.toLowerCase()));
+    const bCalls = branchCalls.length;
+    const bMissed = branchCalls.filter(c => isPendingMissedCall(c.status)).length;
+    const bCallbacks = branchCalls.filter(c => isCallbackStatus(c.status)).length;
 
     rowsHtml += `
       <tr>
@@ -3786,7 +4037,7 @@ function renderAdminOverview() {
         </td>
         <td>
           <span style="font-weight: 600; color: #0d9488;">${bCalls}</span>
-          <span style="font-size: 11px; color: #64748b;"> synced (A04e)</span>
+          <span style="font-size: 11px; color: #64748b;"> synced (${bMissed} Missed • ${bCallbacks} CB)</span>
         </td>
         <td>
           <span class="status-pill status-active" style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px;">
@@ -3997,47 +4248,7 @@ function renderAdminTelephony() {
   }
 
   if (callsList.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td style="font-size: 12px; color: #64748b;">Today, 04:30 PM</td>
-        <td style="font-family: monospace; font-weight: 600; color: #0f172a;">+91 98860 53831</td>
-        <td><span class="badge-pill incoming">Incoming</span></td>
-        <td><span class="tenant-pill ssm">SSM</span> SSM Hospital</td>
-        <td>42s</td>
-        <td style="font-size: 12px; color: #334155;">Asha Devi (Enquiry)</td>
-        <td>
-          <span class="badge-pill completed" style="font-size: 11px;">
-            A04e Direct Audio Synced
-          </span>
-        </td>
-      </tr>
-      <tr>
-        <td style="font-size: 12px; color: #64748b;">Today, 02:15 PM</td>
-        <td style="font-family: monospace; font-weight: 600; color: #0f172a;">+91 94484 21900</td>
-        <td><span class="badge-pill outgoing">Outgoing</span></td>
-        <td><span class="tenant-pill shh">SHH</span> Santasa Hassan</td>
-        <td>1m 15s</td>
-        <td style="font-size: 12px; color: #334155;">Pooja Hegde (Review)</td>
-        <td>
-          <span class="badge-pill completed" style="font-size: 11px;">
-            A04e Direct Audio Synced
-          </span>
-        </td>
-      </tr>
-      <tr>
-        <td style="font-size: 12px; color: #64748b;">Yesterday, 11:20 AM</td>
-        <td style="font-family: monospace; font-weight: 600; color: #0f172a;">+91 98450 78210</td>
-        <td><span class="badge-pill incoming">Incoming</span></td>
-        <td><span class="tenant-pill smh">SMH</span> Santasa Mysore</td>
-        <td>58s</td>
-        <td style="font-size: 12px; color: #334155;">Deepa R (Consultation)</td>
-        <td>
-          <span class="badge-pill completed" style="font-size: 11px;">
-            A04e Direct Audio Synced
-          </span>
-        </td>
-      </tr>
-    `;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 2rem;">No call logs found for this branch.</td></tr>`;
     return;
   }
 
@@ -4045,9 +4256,10 @@ function renderAdminTelephony() {
     const branchCode = (c.hospital_id || "").includes("shh") ? "SHH" : ((c.hospital_id || "").includes("smh") ? "SMH" : "SSM");
     const meta = HOSPITAL_DIRECTORY[branchCode] || { name: branchCode, badgeClass: "ssm" };
     const isInc = (c.direction || "").toLowerCase().includes("in");
+    const callStatus = c.status || "Completed";
     const audioContent = c.recording_url
       ? `<audio controls src="${c.recording_url}" style="height: 28px; width: 180px;"></audio>`
-      : `<span class="badge-pill completed" style="font-size: 11px;">A04e Audio Verified</span>`;
+      : `<span style="font-size: 11px; color: #64748b;">${isPendingMissedCall(callStatus) ? "—" : "No Recording"}</span>`;
 
     return `
       <tr>
@@ -4057,6 +4269,7 @@ function renderAdminTelephony() {
         <td><span class="tenant-pill ${meta.badgeClass}">${branchCode}</span> ${escapeHtml(meta.name)}</td>
         <td>${c.duration || 0}s</td>
         <td style="font-size: 12px; color: #334155;">${escapeHtml(c.patient_name || 'Direct Phone Line')}</td>
+        <td>${getCallStatusBadgeHtml(callStatus)}</td>
         <td>${audioContent}</td>
       </tr>
     `;

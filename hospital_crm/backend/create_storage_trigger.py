@@ -3,16 +3,20 @@ import psycopg2
 conn = psycopg2.connect("postgresql://postgres.vdwpxcdpzhreonutitrc:cmW7zEtAJH5ziFyo@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require")
 cur = conn.cursor()
 
-sql = """
+sql = r"""
 CREATE OR REPLACE FUNCTION public.handle_recording_uploaded()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_filename text;
+  v_basename text;
+  v_sanitized text;
   v_path_parts text[];
   v_hospital_code text;
+  v_target_call_id text;
   v_core10 text;
   v_rec_url text;
   v_call_id text;
@@ -26,22 +30,13 @@ BEGIN
 
   v_filename := NEW.name;
   v_path_parts := string_to_array(v_filename, '/');
-  
+  v_basename := v_path_parts[array_length(v_path_parts, 1)];
+
   -- Determine hospital code from folder path (e.g. 'SSM', 'SHH', 'SMH')
   IF array_length(v_path_parts, 1) > 1 THEN
     v_hospital_code := upper(v_path_parts[1]);
   ELSE
     v_hospital_code := 'SSM';
-  END IF;
-
-  -- Extract 10-digit phone number right before date underscore e.g. Call to +919876543210_261025...
-  v_core10 := substring(v_filename from '([0-9]{10})_[0-9]{6}');
-  IF v_core10 IS NULL THEN
-    v_core10 := substring(regexp_replace(v_filename, '[^0-9]', '', 'g') from '([0-9]{10})');
-  END IF;
-
-  IF v_core10 IS NULL OR length(v_core10) < 10 THEN
-    RETURN NEW;
   END IF;
 
   -- Construct public audio streaming URL
@@ -53,10 +48,51 @@ BEGIN
   ELSIF v_hospital_code = 'SMH' THEN
     v_hosp_id := 'hosp-smh-42546563';
   ELSE
+    v_hospital_code := 'SSM';
     v_hosp_id := 'hosp-ssm-c13526e4';
   END IF;
 
-  -- 1. Find or create lead
+  -- 1. Zero-mismatch primary match via _cid-<uuid> in filename
+  v_target_call_id := substring(v_filename from '_cid-([0-9a-fA-F-]{36})');
+  IF v_target_call_id IS NOT NULL THEN
+    UPDATE public.calls
+    SET recording_url = v_rec_url,
+        recording_status = 'COMPLETED',
+        updated_at = now()
+    WHERE id = v_target_call_id
+    RETURNING lead_id, hospital_id INTO v_lead_id, v_hosp_id;
+
+    IF FOUND THEN
+      IF v_lead_id IS NOT NULL THEN
+        UPDATE public.leads
+        SET recording_url = v_rec_url,
+            recording_status = 'COMPLETED',
+            updated_at = now()
+        WHERE id = v_lead_id;
+      END IF;
+      RETURN NEW;
+    END IF;
+  END IF;
+
+  -- 2. Safe fallback phone extraction (strip _cid-<uuid> and date/time prefixes first)
+  v_sanitized := regexp_replace(COALESCE(v_basename, ''), '_cid-[0-9a-fA-F-]{36}', '', 'g');
+  -- Strip leading/embedded YYYYMMDD[_-]HHMMSS or YYYY-MM-DD[_-]HH-MM-SS date-time tokens
+  v_sanitized := regexp_replace(v_sanitized, '(?:^|[^0-9])20[0-9]{2}[-_]?[01][0-9][-_]?[0-3][0-9](?:[-_][0-9]{2}[-_]?[0-9]{2}[-_]?[0-9]{2}|[_-][0-9]{4,6})?', ' ', 'g');
+
+  -- Prefer explicit 10-digit phone before _YYMMDD or standalone 10-digit Indian mobile/phone token
+  v_core10 := substring(v_sanitized from '([0-9]{10})_[0-9]{6}');
+  IF v_core10 IS NULL THEN
+    v_core10 := substring(v_sanitized from '(?:^|[^0-9])(?:\+?91)?([6-9][0-9]{9})(?:[^0-9]|$)');
+  END IF;
+  IF v_core10 IS NULL THEN
+    v_core10 := substring(v_sanitized from '(?:^|[^0-9])([0-9]{10})(?:[^0-9]|$)');
+  END IF;
+
+  IF v_core10 IS NULL OR length(v_core10) < 10 THEN
+    RETURN NEW;
+  END IF;
+
+  -- 3. Find or create lead
   SELECT id, patient_name INTO v_lead_id, v_lead_name
   FROM public.leads
   WHERE hospital_code = v_hospital_code
@@ -75,15 +111,17 @@ BEGIN
     );
   END IF;
 
-  -- 2. Link recording URL to recent call or create one
+  -- 4. Link recording URL to most recent unrecorded non-Missed call or create one
   UPDATE public.calls
   SET recording_url = v_rec_url,
       recording_status = 'COMPLETED',
       updated_at = now()
   WHERE id = (
     SELECT id FROM public.calls
-    WHERE phone_number ILIKE '%' || v_core10 || '%'
+    WHERE (phone_number ILIKE '%' || v_core10 || '%' OR normalized_phone ILIKE '%' || v_core10 || '%')
       AND hospital_id = v_hosp_id
+      AND recording_url IS NULL
+      AND status <> 'Missed'
     ORDER BY created_at DESC
     LIMIT 1
   );
@@ -101,6 +139,13 @@ BEGIN
       now(), now()
     );
   END IF;
+
+  -- 5. Also update leads.recording_url so Quick Action Drawer playback works
+  UPDATE public.leads
+  SET recording_url = v_rec_url,
+      recording_status = 'COMPLETED',
+      updated_at = now()
+  WHERE id = v_lead_id;
 
   RETURN NEW;
 END;
