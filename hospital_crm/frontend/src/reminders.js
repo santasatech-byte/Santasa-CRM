@@ -679,20 +679,26 @@ function bindRemindersViewEvents(container) {
   }
 
   container.querySelectorAll(".rem-due-input").forEach((inp) => {
-    inp.addEventListener("change", async () => {
+    const syncCardDueUi = () => {
       const remId = inp.getAttribute("data-rem-due-id");
       const leadId = inp.getAttribute("data-lead-id");
-      if (!remId || !inp.value) return;
+      if (!remId || !inp.value) return null;
       const iso = new Date(inp.value).toISOString();
-      await supabase.from("reminders").update({ due_at: iso, updated_at: new Date().toISOString() }).eq("id", remId);
-      if (leadId) {
-        await supabase.from("leads").update({ next_followup_at: iso, updated_at: new Date().toISOString() }).eq("id", leadId);
-      }
       const card = inp.closest(".rem-card");
       const waBtn = card?.querySelector('[data-rem-action="whatsapp"]');
       if (waBtn) waBtn.setAttribute("data-due", iso);
       const timeEl = card?.querySelector(".rem-time");
       if (timeEl) timeEl.innerHTML = `Follow-up On: <strong>${escapeHtml(formatDateTimeDisplay(iso))}</strong>`;
+      return { remId, leadId, iso };
+    };
+    inp.addEventListener("input", syncCardDueUi);
+    inp.addEventListener("change", async () => {
+      const info = syncCardDueUi();
+      if (!info) return;
+      await supabase.from("reminders").update({ due_at: info.iso, updated_at: new Date().toISOString() }).eq("id", info.remId);
+      if (info.leadId) {
+        await supabase.from("leads").update({ next_followup_at: info.iso, updated_at: new Date().toISOString() }).eq("id", info.leadId);
+      }
       if (typeof ctx.showToast === "function") ctx.showToast("Follow-up date updated for WhatsApp & alerts.", "success");
     });
   });
@@ -703,13 +709,15 @@ function bindRemindersViewEvents(container) {
       if (action === "dial") {
         ctx.dialNumber(btn.getAttribute("data-phone"));
       } else if (action === "whatsapp") {
+        const liveDueVal = btn.closest(".rem-card")?.querySelector(".rem-due-input")?.value;
+        const resolvedDue = liveDueVal ? new Date(liveDueVal).toISOString() : (btn.getAttribute("data-due") || null);
         openWhatsAppModal({
           phone: btn.getAttribute("data-phone"),
           patientName: btn.getAttribute("data-name"),
           hospitalCode: btn.getAttribute("data-hosp"),
           leadId: btn.getAttribute("data-lead-id") || null,
           reminderType: btn.getAttribute("data-type") || "followup",
-          dueAt: btn.getAttribute("data-due") || null,
+          dueAt: resolvedDue,
         });
       } else if (action === "openLead") {
         const leadId = btn.getAttribute("data-lead-id");
