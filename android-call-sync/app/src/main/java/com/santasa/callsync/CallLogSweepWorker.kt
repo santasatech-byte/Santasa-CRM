@@ -19,7 +19,7 @@ class CallLogSweepWorker(
 ) : Worker(appContext, params) {
 
     override fun doWork(): Result {
-        if (!SyncConfig.isAutoSyncEnabled(applicationContext)) {
+        if (!SyncConfig.isLoggedIn(applicationContext) || !SyncConfig.isAutoSyncEnabled(applicationContext)) {
             return Result.success()
         }
         CallSyncManager.syncPendingCalls(applicationContext)

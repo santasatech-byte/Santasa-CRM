@@ -21,10 +21,10 @@ object SyncNotifications {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val serviceChannel = NotificationChannel(
             CHANNEL_ID_SERVICE,
-            "Santasa Call Sync",
+            "TechpGCallSync",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Monitors call completion and syncs to Santasa CRM"
+            description = "Monitors call completion and syncs to TechpG CRM"
         }
         val alertChannel = NotificationChannel(
             CHANNEL_ID_ALERTS,
@@ -58,7 +58,7 @@ object SyncNotifications {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_ALERTS)
             .setSmallIcon(R.drawable.ic_call_sync)
-            .setContentTitle("Tap to resume instant Call Sync")
+            .setContentTitle("Tap to resume TechpGCallSync")
             .setContentText("$reason • 15-min background sweep is active")
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

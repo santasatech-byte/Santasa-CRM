@@ -1,4 +1,4 @@
-name: Build Santasa Call Sync APK
+name: Build TechpGCallSync APK
 
 on:
   push:
@@ -40,23 +40,23 @@ jobs:
         working-directory: android-call-sync
         run: gradle assembleDebug --no-daemon --max-workers=2
 
-      - name: Rename APK to SantasaCallSync.apk
+      - name: Rename APK to TechpGCallSync.apk
         run: |
-          cp android-call-sync/app/build/outputs/apk/debug/app-debug.apk SantasaCallSync.apk
-          ls -lh SantasaCallSync.apk
+          cp android-call-sync/app/build/outputs/apk/debug/app-debug.apk TechpGCallSync.apk
+          ls -lh TechpGCallSync.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SantasaCallSync
-          path: SantasaCallSync.apk
+          name: TechpGCallSync
+          path: TechpGCallSync.apk
 
       - name: Publish GitHub Release (latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Santasa Call Sync (Latest)
+          name: TechpGCallSync (Latest)
           body: Automated debug APK build for Android 10-16 (`com.santasa.callsync`).
-          files: SantasaCallSync.apk
+          files: TechpGCallSync.apk
           draft: false
           prerelease: false

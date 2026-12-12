@@ -18,7 +18,7 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        if (!SyncConfig.isAutoSyncEnabled(context)) {
+        if (!SyncConfig.isLoggedIn(context) || !SyncConfig.isAutoSyncEnabled(context)) {
             return
         }
 

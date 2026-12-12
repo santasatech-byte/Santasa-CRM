@@ -150,6 +150,7 @@ async function apiRequest(endpoint, options = {}) {
       .select("*")
       .eq("hospital_code", currentHospital)
       .eq("is_archived", false)
+      .order("updated_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
       .limit(limit);
     if (error) sbError("/leads list", error);
@@ -685,6 +686,48 @@ function updatePhoneCallCounts(callsList) {
   });
 }
 
+function getLeadActivityTimestamp(lead) {
+  if (!lead) return 0;
+  const candidates = [lead.last_contacted_at, lead.updated_at, lead.created_at];
+  let best = 0;
+  for (const ts of candidates) {
+    if (!ts) continue;
+    const ms = new Date(ts).getTime();
+    if (Number.isFinite(ms) && ms > best) best = ms;
+  }
+  return best;
+}
+
+function sortLeadsMostRecentFirst(leads) {
+  return [...leads].sort((a, b) => getLeadActivityTimestamp(b) - getLeadActivityTimestamp(a));
+}
+
+function promoteLeadInLists(lead) {
+  if (!lead || !lead.id) return;
+  if (lead.is_archived) {
+    liveLeads = liveLeads.filter(l => l.id !== lead.id);
+    filteredLeads = filteredLeads.filter(l => l.id !== lead.id);
+    return;
+  }
+
+  liveLeads = sortLeadsMostRecentFirst([
+    lead,
+    ...liveLeads.filter(l => l.id !== lead.id)
+  ]);
+
+  const inFiltered = filteredLeads.some(l => l.id === lead.id);
+  const searchVal = document.getElementById("leadSearchInput")?.value?.trim() || "";
+  const filterBadge = document.getElementById("activeFilterBadge");
+  const hasActiveFilters = filterBadge ? !filterBadge.classList.contains("hidden") : false;
+
+  if (inFiltered || (!searchVal && !hasActiveFilters)) {
+    filteredLeads = sortLeadsMostRecentFirst([
+      lead,
+      ...filteredLeads.filter(l => l.id !== lead.id)
+    ]);
+  }
+}
+
 // =============================================================
 // Leads List View Data (Matching Screenshots 2 & 3)
 // =============================================================
@@ -712,7 +755,7 @@ async function loadLeadsData() {
     if (callsRes && callsRes.data) {
       updatePhoneCallCounts(callsRes.data);
     }
-    liveLeads = leads || [];
+    liveLeads = sortLeadsMostRecentFirst(leads || []);
     filteredLeads = [...liveLeads];
     renderAssignedLeadsTable(filteredLeads);
   } catch (err) {
@@ -3523,8 +3566,7 @@ function startRealtimeSubscription() {
           data: { tab: "leads", leadId: payload.new.id }
         });
 
-        liveLeads.unshift(payload.new);
-        filteredLeads.unshift(payload.new);
+        promoteLeadInLists(payload.new);
         renderAssignedLeadsTable(filteredLeads);
         loadDashboardData();
 
@@ -3561,11 +3603,8 @@ function startRealtimeSubscription() {
         filter: `hospital_code=eq.${currentHospital}`,
       },
       (payload) => {
-        const idx = liveLeads.findIndex((l) => l.id === payload.new.id);
-        if (idx !== -1) {
-          liveLeads[idx] = payload.new;
-          const fIdx = filteredLeads.findIndex((l) => l.id === payload.new.id);
-          if (fIdx !== -1) filteredLeads[fIdx] = payload.new;
+        if (payload.new && payload.new.id) {
+          promoteLeadInLists(payload.new);
           renderAssignedLeadsTable(filteredLeads);
         }
       }
@@ -3753,6 +3792,24 @@ async function refreshRealtimeCallViews(callRow) {
     const { data: callsData } = await callsQuery;
     if (Array.isArray(callsData)) {
       updatePhoneCallCounts(callsData);
+      if (callRow && liveLeads.length > 0) {
+        const rawPhone = callRow.phone_number || callRow.normalized_phone || "";
+        const core10 = rawPhone.replace(/\D/g, "").slice(-10);
+        const callTs = callRow.started_at || callRow.updated_at || callRow.created_at || new Date().toISOString();
+        const matchedIdx = liveLeads.findIndex(l =>
+          (callRow.lead_id && l.id === callRow.lead_id) ||
+          (core10 && (l.primary_phone || l.normalized_phone || "").replace(/\D/g, "").slice(-10) === core10)
+        );
+        if (matchedIdx !== -1) {
+          const matched = { ...liveLeads[matchedIdx] };
+          const callMs = new Date(callTs).getTime();
+          if (Number.isFinite(callMs) && callMs > getLeadActivityTimestamp(matched)) {
+            matched.last_contacted_at = callTs;
+            matched.updated_at = callTs;
+          }
+          promoteLeadInLists(matched);
+        }
+      }
       if (liveLeads.length > 0) {
         renderAssignedLeadsTable(filteredLeads);
       }

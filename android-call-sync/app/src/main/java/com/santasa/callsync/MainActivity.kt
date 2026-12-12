@@ -14,18 +14,33 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
+    private val authExecutor = Executors.newSingleThreadExecutor()
+
     private lateinit var tvServiceStatus: TextView
+    private lateinit var llLoginContainer: LinearLayout
+    private lateinit var etEmail: EditText
+    private lateinit var etPassword: EditText
+    private lateinit var tvLoginError: TextView
+    private lateinit var btnLogin: Button
+
+    private lateinit var llDashboardContainer: LinearLayout
+    private lateinit var tvAccountInfo: TextView
+    private lateinit var tvLockedHospital: TextView
+    private lateinit var llSuperAdminHospitalPicker: LinearLayout
     private lateinit var rgHospital: RadioGroup
     private lateinit var etDeskLabel: EditText
     private lateinit var tvPermissionStatus: TextView
@@ -34,6 +49,13 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             updatePermissionStatus()
+            if (SyncConfig.isLoggedIn(this) &&
+                !SyncConfig.isServiceRunning(this) &&
+                hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+                hasPermission(Manifest.permission.READ_CALL_LOG)
+            ) {
+                startSyncService()
+            }
         }
 
     private val uiReceiver = object : BroadcastReceiver() {
@@ -50,12 +72,22 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         tvServiceStatus = findViewById(R.id.tvServiceStatus)
+        llLoginContainer = findViewById(R.id.llLoginContainer)
+        etEmail = findViewById(R.id.etEmail)
+        etPassword = findViewById(R.id.etPassword)
+        tvLoginError = findViewById(R.id.tvLoginError)
+        btnLogin = findViewById(R.id.btnLogin)
+
+        llDashboardContainer = findViewById(R.id.llDashboardContainer)
+        tvAccountInfo = findViewById(R.id.tvAccountInfo)
+        tvLockedHospital = findViewById(R.id.tvLockedHospital)
+        llSuperAdminHospitalPicker = findViewById(R.id.llSuperAdminHospitalPicker)
         rgHospital = findViewById(R.id.rgHospital)
         etDeskLabel = findViewById(R.id.etDeskLabel)
         tvPermissionStatus = findViewById(R.id.tvPermissionStatus)
         tvLogs = findViewById(R.id.tvLogs)
 
-        setupHospitalSelector()
+        btnLogin.setOnClickListener { handleLogin() }
         setupDeskInput()
 
         findViewById<Button>(R.id.btnGrantPermissions).setOnClickListener {
@@ -74,9 +106,15 @@ class MainActivity : AppCompatActivity() {
             stopSyncService()
         }
 
+        findViewById<Button>(R.id.btnLogout).setOnClickListener {
+            handleLogout()
+        }
+
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
             SyncConfig.clearLogs(this)
         }
+
+        renderAuthState()
     }
 
     override fun onStart() {
@@ -90,16 +128,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        updatePermissionStatus()
-        if (SyncConfig.isAutoSyncEnabled(this) &&
+        renderAuthState()
+        if (SyncConfig.isLoggedIn(this) &&
+            SyncConfig.isAutoSyncEnabled(this) &&
             !SyncConfig.isServiceRunning(this) &&
             hasPermission(Manifest.permission.READ_PHONE_STATE) &&
             hasPermission(Manifest.permission.READ_CALL_LOG)
         ) {
             startSyncService()
         }
-        refreshServiceStatus()
-        refreshLogs()
     }
 
     override fun onStop() {
@@ -107,7 +144,113 @@ class MainActivity : AppCompatActivity() {
         unregisterReceiver(uiReceiver)
     }
 
+    override fun onDestroy() {
+        authExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun renderAuthState() {
+        val loggedIn = SyncConfig.isLoggedIn(this)
+        if (!loggedIn) {
+            llLoginContainer.visibility = View.VISIBLE
+            llDashboardContainer.visibility = View.GONE
+            tvServiceStatus.text = "Not signed in"
+            return
+        }
+
+        llLoginContainer.visibility = View.GONE
+        llDashboardContainer.visibility = View.VISIBLE
+
+        val fullName = SyncConfig.getFullName(this)
+        val email = SyncConfig.getUserEmail(this)
+        val role = SyncConfig.getUserRole(this)
+        val displayIdentity = if (fullName.isNotBlank()) "$fullName ($email)" else email
+        tvAccountInfo.text = "$displayIdentity • $role"
+
+        val hospName = SyncConfig.getHospitalName(this)
+        val hospCode = SyncConfig.getHospitalCode(this)
+        if (SyncConfig.isSuperAdmin(this)) {
+            tvLockedHospital.text = "Hospital: $hospName ($hospCode)"
+            llSuperAdminHospitalPicker.visibility = View.VISIBLE
+            setupHospitalSelector()
+        } else {
+            tvLockedHospital.text = "Hospital: $hospName ($hospCode) • Locked"
+            llSuperAdminHospitalPicker.visibility = View.GONE
+        }
+
+        val currentDesk = SyncConfig.getDeskLabel(this)
+        if (etDeskLabel.text?.toString() != currentDesk) {
+            etDeskLabel.setText(currentDesk)
+        }
+
+        updatePermissionStatus()
+        refreshServiceStatus()
+        refreshLogs()
+    }
+
+    private fun handleLogin() {
+        val email = etEmail.text?.toString()?.trim().orEmpty()
+        val password = etPassword.text?.toString().orEmpty()
+        if (email.isBlank() || password.isBlank()) {
+            tvLoginError.text = "Please enter your email and password"
+            tvLoginError.visibility = View.VISIBLE
+            return
+        }
+
+        tvLoginError.visibility = View.GONE
+        btnLogin.isEnabled = false
+        btnLogin.text = "Signing in..."
+
+        authExecutor.execute {
+            val result = AuthClient.login(email, password)
+            runOnUiThread {
+                btnLogin.isEnabled = true
+                btnLogin.text = "Sign In"
+                when (result) {
+                    is AuthClient.AuthResult.Success -> {
+                        SyncConfig.saveLoginSession(
+                            this,
+                            result.email,
+                            result.fullName,
+                            result.hospitalCode,
+                            result.hospitalName,
+                            result.role
+                        )
+                        if (SyncConfig.getDeskLabel(this) == "Front Desk" && result.fullName.isNotBlank()) {
+                            SyncConfig.setDeskLabel(this, result.fullName)
+                        }
+                        etPassword.setText("")
+                        SyncConfig.appendLog(
+                            this,
+                            "Signed in: ${result.email} (${result.hospitalCode} • ${result.role})"
+                        )
+                        renderAuthState()
+                        if (hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+                            hasPermission(Manifest.permission.READ_CALL_LOG)
+                        ) {
+                            startSyncService()
+                        } else {
+                            requestAllPermissions()
+                        }
+                    }
+                    is AuthClient.AuthResult.Error -> {
+                        tvLoginError.text = result.message
+                        tvLoginError.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleLogout() {
+        stopSyncService()
+        SyncConfig.clearLoginSession(this)
+        SyncConfig.appendLog(this, "Signed out")
+        renderAuthState()
+    }
+
     private fun setupHospitalSelector() {
+        if (!SyncConfig.isSuperAdmin(this)) return
         val current = SyncConfig.getHospitalCode(this)
         val checkedId = when (current) {
             "SHH" -> R.id.rbShh
@@ -115,6 +258,7 @@ class MainActivity : AppCompatActivity() {
             "EDC" -> R.id.rbEdc
             else -> R.id.rbSsm
         }
+        rgHospital.setOnCheckedChangeListener(null)
         rgHospital.check(checkedId)
         rgHospital.setOnCheckedChangeListener { _, id ->
             val code = when (id) {
@@ -124,6 +268,8 @@ class MainActivity : AppCompatActivity() {
                 else -> "SSM"
             }
             SyncConfig.setHospitalCode(this, code)
+            tvLockedHospital.text = "Hospital: ${SyncConfig.getHospitalName(this)} ($code)"
+            refreshServiceStatus()
         }
     }
 
@@ -200,6 +346,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startSyncService() {
+        if (!SyncConfig.isLoggedIn(this)) {
+            Toast.makeText(this, "Sign in first to start sync", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!hasPermission(Manifest.permission.READ_PHONE_STATE) ||
             !hasPermission(Manifest.permission.READ_CALL_LOG)
         ) {
@@ -237,6 +387,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshServiceStatus() {
+        if (!SyncConfig.isLoggedIn(this)) {
+            tvServiceStatus.text = "Not signed in"
+            return
+        }
         val running = SyncConfig.isServiceRunning(this)
         val autoEnabled = SyncConfig.isAutoSyncEnabled(this)
         val hosp = SyncConfig.getHospitalCode(this)

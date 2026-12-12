@@ -40,6 +40,9 @@ object CallSyncManager {
 
     fun syncPendingCalls(context: Context) {
         val appContext = context.applicationContext
+        if (!SyncConfig.isLoggedIn(appContext)) {
+            return
+        }
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_CALL_LOG)
             != PackageManager.PERMISSION_GRANTED
         ) {

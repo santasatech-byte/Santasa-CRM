@@ -39,6 +39,11 @@ class CallSyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!SyncConfig.isLoggedIn(this)) {
+            SyncConfig.appendLog(this, "Service not started: user not signed in")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val notification = buildNotification()
         ServiceCompat.startForeground(
             this,
@@ -97,7 +102,7 @@ class CallSyncService : Service() {
         val hosp = SyncConfig.getHospitalCode(this)
         val desk = SyncConfig.getDeskLabel(this)
         return NotificationCompat.Builder(this, SyncNotifications.CHANNEL_ID_SERVICE)
-            .setContentTitle("Santasa Call Sync Active")
+            .setContentTitle("TechpGCallSync Active")
             .setContentText("$hosp • $desk")
             .setSmallIcon(R.drawable.ic_call_sync)
             .setOngoing(true)
@@ -181,7 +186,7 @@ class CallSyncService : Service() {
         val pm = getSystemService(POWER_SERVICE) as? PowerManager
         val wakeLock = pm?.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
-            "SantasaCallSync:CallEndDelay"
+            "TechpGCallSync:CallEndDelay"
         )?.apply {
             setReferenceCounted(false)
             acquire(5_000L)

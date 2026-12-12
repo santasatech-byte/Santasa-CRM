@@ -16,12 +16,19 @@ object SyncConfig {
 
     const val RPC_SYNC_MOBILE_CALL = "$SUPABASE_URL/rest/v1/rpc/sync_mobile_call"
     const val STORAGE_UPLOAD_BASE = "$SUPABASE_URL/storage/v1/object/santasa-recordings"
+    const val AUTH_TOKEN_URL = "$SUPABASE_URL/auth/v1/token?grant_type=password"
+    const val PROFILES_URL = "$SUPABASE_URL/rest/v1/profiles"
 
     const val ACTION_LOG_UPDATED = "com.santasa.callsync.LOG_UPDATED"
     const val ACTION_SERVICE_STATE_CHANGED = "com.santasa.callsync.SERVICE_STATE_CHANGED"
 
     private const val PREFS_NAME = "santasa_call_sync_prefs"
     private const val KEY_HOSPITAL_CODE = "hospital_code"
+    private const val KEY_HOSPITAL_NAME = "hospital_name"
+    private const val KEY_USER_EMAIL = "user_email"
+    private const val KEY_FULL_NAME = "user_full_name"
+    private const val KEY_USER_ROLE = "user_role"
+    private const val KEY_IS_LOGGED_IN = "is_logged_in"
     private const val KEY_DESK_LABEL = "desk_label"
     private const val KEY_SERVICE_RUNNING = "service_running"
     private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
@@ -60,8 +67,64 @@ object SyncConfig {
         resolveHospitalId(getHospitalCode(context))
 
     fun setHospitalCode(context: Context, code: String) {
+        if (isLoggedIn(context) && !isSuperAdmin(context)) {
+            return
+        }
         prefs(context).edit().putString(KEY_HOSPITAL_CODE, code).apply()
     }
+
+    fun isLoggedIn(context: Context): Boolean {
+        val p = prefs(context)
+        return p.getBoolean(KEY_IS_LOGGED_IN, false) &&
+            !p.getString(KEY_USER_EMAIL, null).isNullOrBlank() &&
+            !p.getString(KEY_HOSPITAL_CODE, null).isNullOrBlank()
+    }
+
+    fun saveLoginSession(
+        context: Context,
+        email: String,
+        fullName: String,
+        hospitalCode: String,
+        hospitalName: String,
+        role: String
+    ) {
+        prefs(context).edit()
+            .putBoolean(KEY_IS_LOGGED_IN, true)
+            .putString(KEY_USER_EMAIL, email.trim())
+            .putString(KEY_FULL_NAME, fullName.trim())
+            .putString(KEY_HOSPITAL_CODE, hospitalCode.trim().uppercase(Locale.US))
+            .putString(KEY_HOSPITAL_NAME, hospitalName.trim())
+            .putString(KEY_USER_ROLE, role.trim().uppercase(Locale.US))
+            .apply()
+    }
+
+    fun clearLoginSession(context: Context) {
+        prefs(context).edit()
+            .putBoolean(KEY_IS_LOGGED_IN, false)
+            .putBoolean(KEY_AUTO_SYNC_ENABLED, false)
+            .remove(KEY_USER_EMAIL)
+            .remove(KEY_FULL_NAME)
+            .remove(KEY_HOSPITAL_CODE)
+            .remove(KEY_HOSPITAL_NAME)
+            .remove(KEY_USER_ROLE)
+            .apply()
+    }
+
+    fun getUserEmail(context: Context): String =
+        prefs(context).getString(KEY_USER_EMAIL, "") ?: ""
+
+    fun getFullName(context: Context): String =
+        prefs(context).getString(KEY_FULL_NAME, "") ?: ""
+
+    fun getHospitalName(context: Context): String =
+        prefs(context).getString(KEY_HOSPITAL_NAME, "")?.ifBlank { getHospitalCode(context) }
+            ?: getHospitalCode(context)
+
+    fun getUserRole(context: Context): String =
+        prefs(context).getString(KEY_USER_ROLE, "") ?: ""
+
+    fun isSuperAdmin(context: Context): Boolean =
+        getUserRole(context).equals("SUPER_ADMIN", ignoreCase = true)
 
     fun getDeskLabel(context: Context): String =
         prefs(context).getString(KEY_DESK_LABEL, "Front Desk")?.ifBlank { "Front Desk" } ?: "Front Desk"
