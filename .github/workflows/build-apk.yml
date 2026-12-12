@@ -31,12 +31,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Build APK with Gradle 8.9
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-          gradle-root-directory: 'android-call-sync'
-          arguments: assembleDebug
+
+      - name: Build Debug APK
+        working-directory: android-call-sync
+        run: gradle assembleDebug --no-daemon
 
       - name: Rename APK to SantasaCallSync.apk
         run: |
