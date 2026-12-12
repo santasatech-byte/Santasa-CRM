@@ -1134,16 +1134,18 @@ async function openUpdateClientLead(leadId) {
     if (el) el.value = val !== null && val !== undefined ? val : "";
   };
 
+  const hospCodeForLead = lead.hospital_code || currentHospital || "SSM";
+  const hospMetaForLead = HOSPITAL_DIRECTORY[hospCodeForLead] || {};
   setVal("updateLeadId", lead.id);
-  setVal("updateLeadCreatedDate", formatDisplayDate(lead.created_at) || "21-09-2026");
+  setVal("updateLeadCreatedDate", formatDisplayDate(lead.created_at) || "");
   setVal("updateLeadName", lead.name || lead.patient_name);
   setVal("updatePatientName", lead.patient_name);
   setVal("updateContactNumber", lead.primary_phone || lead.normalized_phone);
-  setVal("updateRegisteredNumber", lead.registered_number);
+  setVal("updateRegisteredNumber", lead.registered_number || lead.primary_phone || lead.normalized_phone || "");
   setVal("updateEmail", lead.email);
   setVal("updateTreatment", lead.treatment);
   setVal("updateMessage", lead.message || lead.notes);
-  setVal("updatePatientType", lead.patient_type || "Enquiry");
+  setVal("updatePatientType", lead.patient_type || (hospCodeForLead === "EDC" ? "Diagnostic / Lab Enquiry" : "New Patient Enquiry"));
   setVal("updatePatientId", lead.patient_id_mrn);
   setVal("updateLeadStatus", lead.lead_status || "New");
 
@@ -1171,9 +1173,16 @@ async function openUpdateClientLead(leadId) {
   }
 
   setVal("updateReviewDetails", lead.review_details);
-  setVal("updateDestinationNumber", lead.destination_number);
-  setVal("updateCallStatus", lead.destination_number ? "Answered" : "Missed");
+  setVal("updateDestinationNumber", lead.destination_number || hospMetaForLead.defaultPhone || "");
+  setVal("updateCallStatus", lead.call_status || (lead.destination_number ? "Answered" : "Completed"));
   setVal("updateCallDirection", lead.call_direction || "Incoming");
+  if (lead.created_at) {
+    const dt = new Date(lead.created_at);
+    if (!Number.isNaN(dt.getTime())) {
+      const localIso = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      setVal("updateCallStartTime", localIso);
+    }
+  }
 
   // ── Multi-Call Audio Recordings for this Patient Number ───────────
   const multiRecList = document.getElementById("updateMultiRecordingsList");
@@ -1220,6 +1229,25 @@ async function openUpdateClientLead(leadId) {
       const inCount = incomingList.length;
       const outCount = outgoingList.length;
       const totalCallsCount = patientCalls.length;
+
+      // Auto-fill IVR & Patient Type fields from latest real call
+      const latestCall = patientCalls[0];
+      if (latestCall) {
+        const latestIsIn = (latestCall.direction || "").toLowerCase().includes("in");
+        setVal("updateCallDirection", latestIsIn ? "Incoming" : "Outgoing");
+        setVal("updateCallStatus", latestCall.status || "Completed");
+        const cTime = latestCall.started_at || latestCall.created_at;
+        if (cTime) {
+          const dt = new Date(cTime);
+          if (!Number.isNaN(dt.getTime())) {
+            const localIso = new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+            setVal("updateCallStartTime", localIso);
+          }
+        }
+        if (!lead.patient_type && totalCallsCount > 1) {
+          setVal("updatePatientType", "Existing Patient");
+        }
+      }
 
       // Update IVR Section Badges
       const badgeIn = document.getElementById("updateBadgeIncomingCalls");
@@ -1339,7 +1367,7 @@ async function openUpdateClientLead(leadId) {
     })();
   }
 
-  setVal("updateUtmSource", lead.utm_source);
+  setVal("updateUtmSource", lead.utm_source || lead.lead_source || "");
   setVal("updateUtmMedium", lead.utm_medium);
   setVal("updateUtmCampaign", lead.utm_campaign);
   setVal("updateUtmTerm", lead.utm_term);

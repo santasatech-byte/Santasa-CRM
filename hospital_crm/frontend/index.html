@@ -332,10 +332,20 @@
                       <label>Patient Type</label>
                       <select id="filterPatientType" class="hummatic-select compact-select">
                         <option value="">All Types</option>
-                        <option value="Digital Patient">Digital Patient</option>
-                        <option value="Existing Patient">Existing Patient</option>
                         <option value="New Patient Enquiry">New Patient Enquiry</option>
+                        <option value="Existing Patient">Existing Patient</option>
                         <option value="Walk-in Patient">Walk-in Patient</option>
+                        <option value="Insurance Enquiry">Insurance Enquiry</option>
+                        <option value="Enquiry">General Enquiry</option>
+                        <option value="Digital Patient">Digital Patient</option>
+                        <option value="IVF / Fertility Enquiry">IVF / Fertility Enquiry</option>
+                        <option value="Diagnostic / Lab Enquiry">Diagnostic / Lab Enquiry</option>
+                        <option value="Corporate / TPA Patient">Corporate / TPA Patient</option>
+                        <option value="Doctor Referral">Doctor Referral</option>
+                        <option value="Camp / Outreach Patient">Camp / Outreach Patient</option>
+                        <option value="Emergency Patient">Emergency Patient</option>
+                        <option value="Second Opinion">Second Opinion</option>
+                        <option value="Follow-up Patient">Follow-up Patient</option>
                       </select>
                     </div>
 
@@ -509,10 +519,20 @@
                   <label>Patient Type</label>
                   <select id="inputFormPatientType" class="hummatic-select">
                     <option value="Enquiry">--- Select ---</option>
-                    <option value="Digital Patient">Digital Patient</option>
-                    <option value="Existing Patient">Existing Patient</option>
                     <option value="New Patient Enquiry">New Patient Enquiry</option>
+                    <option value="Existing Patient">Existing Patient</option>
                     <option value="Walk-in Patient">Walk-in Patient</option>
+                    <option value="Insurance Enquiry">Insurance Enquiry</option>
+                    <option value="Enquiry">General Enquiry</option>
+                    <option value="Digital Patient">Digital Patient</option>
+                    <option value="IVF / Fertility Enquiry">IVF / Fertility Enquiry</option>
+                    <option value="Diagnostic / Lab Enquiry">Diagnostic / Lab Enquiry</option>
+                    <option value="Corporate / TPA Patient">Corporate / TPA Patient</option>
+                    <option value="Doctor Referral">Doctor Referral</option>
+                    <option value="Camp / Outreach Patient">Camp / Outreach Patient</option>
+                    <option value="Emergency Patient">Emergency Patient</option>
+                    <option value="Second Opinion">Second Opinion</option>
+                    <option value="Follow-up Patient">Follow-up Patient</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -676,7 +696,74 @@
             <form id="updateLeadForm" class="full-lead-form">
               <input type="hidden" id="updateLeadId" />
 
-              <!-- Card 1: Lead Information -->
+              <!-- Card 1 (Top): Call Recordings & IVR Call Details -->
+              <div class="form-section-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <span class="teal-bar"></span>
+                  <h3>Call Recordings &amp; IVR Details</h3>
+                </div>
+                <!-- Call Activity Breakdown Summary -->
+                <div id="updateCallMetricsBadges" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                  <span id="updateBadgeIncomingCalls" class="badge-pill incoming" style="font-size: 11px; padding: 2px 8px; font-weight: 600;">
+                    📞 0 Incoming
+                  </span>
+                  <span id="updateBadgeOutgoingCalls" class="badge-pill outgoing" style="font-size: 11px; padding: 2px 8px; font-weight: 600;">
+                    📱 0 Outgoing
+                  </span>
+                  <span id="updateBadgeTotalCalls" class="badge-pill completed" style="font-size: 11px; padding: 2px 8px; font-weight: 600; background: #f1f5f9; color: #334155;">
+                    Total: 0
+                  </span>
+                </div>
+              </div>
+
+              <div class="form-grid-2col" style="margin-bottom: 1.25rem;">
+                <div class="form-group full-width" id="updateAudioContainer" style="margin-top: 0.25rem;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; flex-wrap: wrap; gap: 8px;">
+                    <label style="font-weight: 600; color: #0f172a; margin-bottom: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <span>🎙️ Patient Call Recordings History</span>
+                      <span id="updateCallsIncomingCount" class="badge-pill incoming" style="font-size: 11px; padding: 2px 7px;">0 In</span>
+                      <span id="updateCallsOutgoingCount" class="badge-pill outgoing" style="font-size: 11px; padding: 2px 7px;">0 Out</span>
+                      <span id="updateCallsCount" class="badge-pill" style="background: #e0f2fe; color: #0369a1; font-size: 11px; padding: 2px 7px;">0 recorded</span>
+                    </label>
+                    <span id="updateCallsPhoneDisplay" style="font-size: 12px; font-family: monospace; color: #0d9488; font-weight: 600;"></span>
+                  </div>
+
+                  <!-- Dynamic Multi-Call Audio Recordings List -->
+                  <div id="updateMultiRecordingsList" style="display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; padding: 2px;">
+                    <div style="font-size: 12px; color: #64748b; font-style: italic; padding: 8px; background: #f8fafc; border-radius: 6px; border: 1px dashed #cbd5e1;">
+                      Loading call recordings for this patient...
+                    </div>
+                  </div>
+
+                  <!-- Fallback single player box -->
+                  <div class="audio-player-box" id="updateAudioPlayerBox" style="background: #f8fafc; padding: 0.75rem; border-radius: 8px; border: 1px solid #e2e8f0; display: none; align-items: center; gap: 1rem; margin-top: 6px;">
+                    <audio id="updateAudioPlayer" controls style="width: 100%; height: 36px;"></audio>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label>Destination Number</label>
+                  <input type="text" id="updateDestinationNumber" class="hummatic-input" placeholder="Executive / Direct Number" />
+                </div>
+                <div class="form-group">
+                  <label>Start time</label>
+                  <input type="datetime-local" id="updateCallStartTime" class="hummatic-input" />
+                </div>
+
+                <div class="form-group">
+                  <label>Call Status</label>
+                  <input type="text" id="updateCallStatus" class="hummatic-input" placeholder="e.g. Answered, Missed" />
+                </div>
+                <div class="form-group">
+                  <label>Direction</label>
+                  <select id="updateCallDirection" class="hummatic-select">
+                    <option value="Incoming">Incoming</option>
+                    <option value="Outgoing">Outgoing</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Card 2: Lead Information -->
               <div class="form-section-header">
                 <span class="teal-bar"></span>
                 <h3>Lead Information</h3>
@@ -728,10 +815,20 @@
                   <label>Patient Type <span class="req">*</span></label>
                   <select id="updatePatientType" class="hummatic-select">
                     <option value="Enquiry">-- Select ---</option>
-                    <option value="Digital Patient">Digital Patient</option>
-                    <option value="Existing Patient">Existing Patient</option>
                     <option value="New Patient Enquiry">New Patient Enquiry</option>
+                    <option value="Existing Patient">Existing Patient</option>
                     <option value="Walk-in Patient">Walk-in Patient</option>
+                    <option value="Insurance Enquiry">Insurance Enquiry</option>
+                    <option value="Enquiry">General Enquiry</option>
+                    <option value="Digital Patient">Digital Patient</option>
+                    <option value="IVF / Fertility Enquiry">IVF / Fertility Enquiry</option>
+                    <option value="Diagnostic / Lab Enquiry">Diagnostic / Lab Enquiry</option>
+                    <option value="Corporate / TPA Patient">Corporate / TPA Patient</option>
+                    <option value="Doctor Referral">Doctor Referral</option>
+                    <option value="Camp / Outreach Patient">Camp / Outreach Patient</option>
+                    <option value="Emergency Patient">Emergency Patient</option>
+                    <option value="Second Opinion">Second Opinion</option>
+                    <option value="Follow-up Patient">Follow-up Patient</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -802,73 +899,6 @@
                 <div class="form-group">
                   <label>Review Details</label>
                   <input type="text" id="updateReviewDetails" class="hummatic-input" placeholder="Enter the Review Details" />
-                </div>
-              </div>
-
-              <!-- Card 3: IVR Call Details -->
-              <div class="form-section-header" style="margin-top: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <span class="teal-bar"></span>
-                  <h3>IVR Call Details</h3>
-                </div>
-                <!-- Call Activity Breakdown Summary -->
-                <div id="updateCallMetricsBadges" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                  <span id="updateBadgeIncomingCalls" class="badge-pill incoming" style="font-size: 11px; padding: 2px 8px; font-weight: 600;">
-                    📞 0 Incoming
-                  </span>
-                  <span id="updateBadgeOutgoingCalls" class="badge-pill outgoing" style="font-size: 11px; padding: 2px 8px; font-weight: 600;">
-                    📱 0 Outgoing
-                  </span>
-                  <span id="updateBadgeTotalCalls" class="badge-pill completed" style="font-size: 11px; padding: 2px 8px; font-weight: 600; background: #f1f5f9; color: #334155;">
-                    Total: 0
-                  </span>
-                </div>
-              </div>
-
-              <div class="form-grid-2col">
-                <div class="form-group">
-                  <label>Destination Number</label>
-                  <input type="text" id="updateDestinationNumber" class="hummatic-input" placeholder="Executive / Direct Number" />
-                </div>
-                <div class="form-group">
-                  <label>Start time</label>
-                  <input type="datetime-local" id="updateCallStartTime" class="hummatic-input" />
-                </div>
-
-                <div class="form-group">
-                  <label>Call Status</label>
-                  <input type="text" id="updateCallStatus" class="hummatic-input" placeholder="e.g. Answered, Missed" />
-                </div>
-                <div class="form-group">
-                  <label>Direction</label>
-                  <select id="updateCallDirection" class="hummatic-select">
-                    <option value="Incoming">Incoming</option>
-                    <option value="Outgoing">Outgoing</option>
-                  </select>
-                </div>
-
-                <div class="form-group full-width" id="updateAudioContainer" style="margin-top: 0.5rem;">
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; flex-wrap: wrap; gap: 8px;">
-                    <label style="font-weight: 600; color: #0f172a; margin-bottom: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                      <span>🎙️ Patient Call Recordings History</span>
-                      <span id="updateCallsIncomingCount" class="badge-pill incoming" style="font-size: 11px; padding: 2px 7px;">0 In</span>
-                      <span id="updateCallsOutgoingCount" class="badge-pill outgoing" style="font-size: 11px; padding: 2px 7px;">0 Out</span>
-                      <span id="updateCallsCount" class="badge-pill" style="background: #e0f2fe; color: #0369a1; font-size: 11px; padding: 2px 7px;">0 recorded</span>
-                    </label>
-                    <span id="updateCallsPhoneDisplay" style="font-size: 12px; font-family: monospace; color: #0d9488; font-weight: 600;"></span>
-                  </div>
-
-                  <!-- Dynamic Multi-Call Audio Recordings List -->
-                  <div id="updateMultiRecordingsList" style="display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; padding: 2px;">
-                    <div style="font-size: 12px; color: #64748b; font-style: italic; padding: 8px; background: #f8fafc; border-radius: 6px; border: 1px dashed #cbd5e1;">
-                      Loading call recordings for this patient...
-                    </div>
-                  </div>
-
-                  <!-- Fallback single player box -->
-                  <div class="audio-player-box" id="updateAudioPlayerBox" style="background: #f8fafc; padding: 0.75rem; border-radius: 8px; border: 1px solid #e2e8f0; display: none; align-items: center; gap: 1rem; margin-top: 6px;">
-                    <audio id="updateAudioPlayer" controls style="width: 100%; height: 36px;"></audio>
-                  </div>
                 </div>
               </div>
 
