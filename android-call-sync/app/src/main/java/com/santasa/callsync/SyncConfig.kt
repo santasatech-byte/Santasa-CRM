@@ -2,9 +2,12 @@ package com.santasa.callsync
 
 import android.content.Context
 import android.content.Intent
+import okhttp3.OkHttpClient
+import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 object SyncConfig {
     const val SUPABASE_URL = "https://vdwpxcdpzhreonutitrc.supabase.co"
@@ -21,9 +24,21 @@ object SyncConfig {
     private const val KEY_HOSPITAL_CODE = "hospital_code"
     private const val KEY_DESK_LABEL = "desk_label"
     private const val KEY_SERVICE_RUNNING = "service_running"
+    private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
     private const val KEY_LAST_CALL_DATE = "last_synced_call_date"
+    private const val KEY_SYNCED_CALL_KEYS = "synced_call_keys"
     private const val KEY_LOGS = "recent_logs"
     private const val MAX_LOG_LINES = 40
+    private const val MAX_SYNCED_KEYS = 200
+
+    val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -50,11 +65,56 @@ object SyncConfig {
         context.sendBroadcast(Intent(ACTION_SERVICE_STATE_CHANGED).setPackage(context.packageName))
     }
 
+    fun isAutoSyncEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_SYNC_ENABLED, false)
+
+    fun setAutoSyncEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_SYNC_ENABLED, enabled).apply()
+    }
+
     fun getLastSyncedCallDate(context: Context): Long =
         prefs(context).getLong(KEY_LAST_CALL_DATE, 0L)
 
     fun setLastSyncedCallDate(context: Context, dateMs: Long) {
         prefs(context).edit().putLong(KEY_LAST_CALL_DATE, dateMs).apply()
+    }
+
+    @Synchronized
+    fun isCallSynced(context: Context, key: String): Boolean {
+        val raw = prefs(context).getString(KEY_SYNCED_CALL_KEYS, null) ?: return false
+        return try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                if (arr.optString(i) == key) return true
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    fun markCallSynced(context: Context, key: String) {
+        val list = mutableListOf<String>()
+        val raw = prefs(context).getString(KEY_SYNCED_CALL_KEYS, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i)
+                    if (item.isNotBlank() && item != key) {
+                        list.add(item)
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignore malformed cache and rebuild
+            }
+        }
+        list.add(key)
+        val trimmed = if (list.size > MAX_SYNCED_KEYS) list.takeLast(MAX_SYNCED_KEYS) else list
+        val out = JSONArray()
+        trimmed.forEach { out.put(it) }
+        prefs(context).edit().putString(KEY_SYNCED_CALL_KEYS, out.toString()).apply()
     }
 
     @Synchronized

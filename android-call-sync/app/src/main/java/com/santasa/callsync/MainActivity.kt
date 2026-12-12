@@ -91,6 +91,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionStatus()
+        if (SyncConfig.isAutoSyncEnabled(this) &&
+            !SyncConfig.isServiceRunning(this) &&
+            hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+            hasPermission(Manifest.permission.READ_CALL_LOG)
+        ) {
+            startSyncService()
+        }
         refreshServiceStatus()
         refreshLogs()
     }
@@ -198,23 +205,44 @@ class MainActivity : AppCompatActivity() {
             requestAllPermissions()
             return
         }
+
+        val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (!hasPermission(audioPerm)) {
+            SyncConfig.appendLog(this, "Warning: Audio permission missing; recordings will be skipped")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            SyncConfig.appendLog(this, "Warning: Notification permission missing; status alerts hidden")
+        }
+
         SyncConfig.setDeskLabel(this, etDeskLabel.text?.toString() ?: "")
+        SyncConfig.setAutoSyncEnabled(this, true)
+        CallLogSweepWorker.schedulePeriodicSweep(this)
         val intent = Intent(this, CallSyncService::class.java)
         ContextCompat.startForegroundService(this, intent)
     }
 
     private fun stopSyncService() {
+        SyncConfig.setAutoSyncEnabled(this, false)
+        CallLogSweepWorker.cancelPeriodicSweep(this)
+        SyncNotifications.cancelResumeNotification(this)
         stopService(Intent(this, CallSyncService::class.java))
     }
 
     private fun refreshServiceStatus() {
         val running = SyncConfig.isServiceRunning(this)
+        val autoEnabled = SyncConfig.isAutoSyncEnabled(this)
         val hosp = SyncConfig.getHospitalCode(this)
         val desk = SyncConfig.getDeskLabel(this)
-        tvServiceStatus.text = if (running) {
-            "Service: Running ($hosp • $desk)"
-        } else {
-            "Service: Stopped"
+        tvServiceStatus.text = when {
+            running -> "Service: Running ($hosp • $desk)"
+            autoEnabled -> "Service: Sweep Active ($hosp • $desk)"
+            else -> "Service: Stopped"
         }
     }
 

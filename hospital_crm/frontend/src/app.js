@@ -3069,7 +3069,7 @@ async function checkUpcomingFollowups() {
 
     let query = supabase
       .from("followups")
-      .select("id, lead_id, patient_name, phone, scheduled_at, notes, hospital_code")
+      .select("id, lead_id, scheduled_at, notes, hospital_code, leads(patient_name, primary_phone)")
       .gte("scheduled_at", startOfToday)
       .lte("scheduled_at", tenMinFromNow);
 
@@ -3084,10 +3084,11 @@ async function checkUpcomingFollowups() {
     data.forEach(fu => {
       if (!notifiedFollowupIds.has(fu.id)) {
         notifiedFollowupIds.add(fu.id);
-        const name = fu.patient_name || "Patient";
+        const name = fu.leads?.patient_name || fu.patient_name || "Patient";
+        const phone = fu.leads?.primary_phone || fu.phone || "No phone";
         const timeStr = new Date(fu.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         sendPushNotification(`⏰ Follow-up Reminder (${timeStr})`, {
-          body: `${name} (${fu.phone || 'No phone'}): ${fu.notes || 'Follow-up call scheduled now.'}`,
+          body: `${name} (${phone}): ${fu.notes || 'Follow-up call scheduled now.'}`,
           data: { tab: "calls", leadId: fu.lead_id }
         });
         playNotificationChime();
