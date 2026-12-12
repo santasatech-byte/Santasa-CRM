@@ -312,7 +312,7 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
   _state.loading = true;
   try {
     const [leadsRes, callsRes, followupsRes, remindersRes, staffRes] = await Promise.allSettled([
-      supabase.from("leads").select("*").order("created_at", { ascending: false }).limit(2000),
+      supabase.from("leads").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
       supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(2000),
       supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)").order("scheduled_at", { ascending: false }).limit(1000),
       supabase.from("reminders").select("*").order("created_at", { ascending: false }).limit(1000),
