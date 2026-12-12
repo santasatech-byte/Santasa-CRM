@@ -38,7 +38,7 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android-call-sync
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --max-workers=2
 
       - name: Rename APK to SantasaCallSync.apk
         run: |
