@@ -609,7 +609,7 @@ function renderReminderCard(r) {
           ${isOverdue ? `<span class="rem-badge badge-overdue">Overdue</span>` : ""}
           ${isCompleted ? `<span class="rem-badge badge-done">${escapeHtml(r.status)}</span>` : ""}
           <span class="rem-time">
-            ${isCompleted ? `Completed: ${escapeHtml(formatDateTimeDisplay(r.completed_at || r.updated_at))}` : `Due: ${escapeHtml(formatDateTimeDisplay(r.due_at || r.created_at))}`}
+            ${isCompleted ? `Completed: ${escapeHtml(formatDateTimeDisplay(r.completed_at || r.updated_at))}` : `Follow-up On: <strong>${escapeHtml(formatDateTimeDisplay(r.due_at || r.created_at))}</strong>`}
           </span>
         </div>
         <div class="rem-patient-row">
@@ -618,6 +618,14 @@ function renderReminderCard(r) {
           <span class="rem-hosp-name">• ${escapeHtml(hospMeta.location)}</span>
         </div>
         ${r.notes ? `<div class="rem-notes">${escapeHtml(r.notes)}</div>` : ""}
+        ${
+          !isCompleted
+            ? `<div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                 <label style="font-size:11px;font-weight:700;color:#0f766e;">📅 Follow-up Date &amp; Time:</label>
+                 <input type="datetime-local" class="rem-due-input" data-rem-due-id="${escapeHtml(r.id)}" data-lead-id="${escapeHtml(r.lead_id || "")}" value="${escapeHtml(r.due_at && !Number.isNaN(new Date(r.due_at).getTime()) ? new Date(new Date(r.due_at).getTime() - new Date(r.due_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "")}" style="font-size:12px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:#0f172a;" />
+               </div>`
+            : ""
+        }
       </div>
       <div class="rem-card-actions">
         ${
@@ -669,6 +677,25 @@ function bindRemindersViewEvents(container) {
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => renderRemindersView(container));
   }
+
+  container.querySelectorAll(".rem-due-input").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const remId = inp.getAttribute("data-rem-due-id");
+      const leadId = inp.getAttribute("data-lead-id");
+      if (!remId || !inp.value) return;
+      const iso = new Date(inp.value).toISOString();
+      await supabase.from("reminders").update({ due_at: iso, updated_at: new Date().toISOString() }).eq("id", remId);
+      if (leadId) {
+        await supabase.from("leads").update({ next_followup_at: iso, updated_at: new Date().toISOString() }).eq("id", leadId);
+      }
+      const card = inp.closest(".rem-card");
+      const waBtn = card?.querySelector('[data-rem-action="whatsapp"]');
+      if (waBtn) waBtn.setAttribute("data-due", iso);
+      const timeEl = card?.querySelector(".rem-time");
+      if (timeEl) timeEl.innerHTML = `Follow-up On: <strong>${escapeHtml(formatDateTimeDisplay(iso))}</strong>`;
+      if (typeof ctx.showToast === "function") ctx.showToast("Follow-up date updated for WhatsApp & alerts.", "success");
+    });
+  });
 
   container.querySelectorAll("[data-rem-action]").forEach((btn) => {
     btn.addEventListener("click", async () => {

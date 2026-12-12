@@ -994,6 +994,7 @@ async function handleCreateLeadSubmit(e) {
     return;
   }
 
+  const nextFollowupInput = document.getElementById("inputFormNextFollowupAt")?.value || "";
   const payload = {
     patient_name: patientName,
     primary_phone: contactNumber,
@@ -1006,6 +1007,7 @@ async function handleCreateLeadSubmit(e) {
     lead_source: leadSource || "Manual",
     lead_status: leadStatus || "New",
     consultation_date: consultDate ? new Date(consultDate).toISOString() : null,
+    next_followup_at: nextFollowupInput ? new Date(nextFollowupInput).toISOString() : null,
     surgery_date: surgeryDate ? new Date(surgeryDate).toISOString() : null,
     surgery_requirement: surgeryReq || null,
     surgery_details: surgeryDet || null,
@@ -1044,7 +1046,7 @@ async function handleCreateLeadSubmit(e) {
       }
     }
 
-    await ensureLeadReminder(created).catch(() => {});
+    await ensureLeadReminder(created, { dueAt: payload.next_followup_at || payload.consultation_date || null }).catch(() => {});
     showToast(`Lead created successfully: ${created.patient_name}`, "success");
     document.getElementById("createLeadForm").reset();
     switchTab("leads");
@@ -1153,6 +1155,17 @@ async function openUpdateClientLead(leadId) {
     setVal("updateConsultationDate", String(lead.consultation_date).split("T")[0]);
   } else {
     setVal("updateConsultationDate", "");
+  }
+
+  if (lead.next_followup_at) {
+    const fdt = new Date(lead.next_followup_at);
+    if (!Number.isNaN(fdt.getTime())) {
+      setVal("updateNextFollowupAt", new Date(fdt.getTime() - fdt.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+    } else {
+      setVal("updateNextFollowupAt", "");
+    }
+  } else {
+    setVal("updateNextFollowupAt", "");
   }
 
   if (lead.surgery_date) {
@@ -1488,6 +1501,7 @@ async function handleUpdateLeadSubmit(e) {
   };
 
   const consultDateVal = getVal("updateConsultationDate");
+  const nextFollowupVal = getVal("updateNextFollowupAt");
   const surgeryDateVal = getVal("updateSurgeryDate");
   const nextRevVal = getVal("updateNextReviewDate");
 
@@ -1502,6 +1516,7 @@ async function handleUpdateLeadSubmit(e) {
     patient_id_mrn: getVal("updatePatientId") || null,
     lead_status: document.getElementById("updateLeadStatus").value || null,
     consultation_date: consultDateVal ? new Date(consultDateVal).toISOString() : null,
+    next_followup_at: nextFollowupVal ? new Date(nextFollowupVal).toISOString() : null,
     surgery_date: surgeryDateVal ? new Date(surgeryDateVal).toISOString() : null,
     surgery_requirement: getVal("updateSurgeryRequirement") || null,
     surgery_details: getVal("updateSurgeryDetails") || null,
@@ -1541,7 +1556,7 @@ async function handleUpdateLeadSubmit(e) {
       method: "PATCH",
       body: payload
     });
-    await ensureLeadReminder(updated).catch(() => {});
+    await ensureLeadReminder(updated, { dueAt: payload.next_followup_at || payload.consultation_date || null }).catch(() => {});
     showToast(`Lead updated successfully: ${updated.patient_name}`, "success");
     history.pushState({}, "", "#/leads");
     switchTab("leads");
