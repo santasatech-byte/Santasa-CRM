@@ -1037,6 +1037,11 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
     </div>`;
 }
 
+function normalizePhone10(phone) {
+  const d = String(phone || "").replace(/\D/g, "");
+  return d.length >= 10 ? d.slice(-10) : d;
+}
+
 function renderUnifiedLeadsPanel() {
   const rows = filterByScopeAndSearch(_state.data.leads, (l) => `${l.patient_name || ""} ${l.primary_phone || ""} ${l.treatment || ""} ${l.lead_status || ""}`);
   if (!rows.length) {
