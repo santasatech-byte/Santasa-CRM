@@ -4393,7 +4393,7 @@ function renderAdminTelephony() {
     const isInc = (c.direction || "").toLowerCase().includes("in");
     const callStatus = c.status || "Completed";
     const audioContent = c.recording_url
-      ? `<audio controls src="${c.recording_url}" style="height: 28px; width: 180px;"></audio>`
+      ? `<audio controls preload="metadata" src="${c.recording_url}" style="height: 30px; width: 190px;"></audio>`
       : `<span style="font-size: 11px; color: #64748b;">${isPendingMissedCall(callStatus) ? "—" : "No Recording"}</span>`;
 
     return `

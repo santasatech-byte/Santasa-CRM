@@ -987,7 +987,7 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
       const meta = getHospitalMeta(c);
       const inc = isIncomingCall(c);
       const audioHtml = c.recording_url
-        ? `<div style="display:flex;align-items:center;gap:6px;"><audio controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:28px;width:170px;"></audio><button class="sar-btn sar-btn-sm sar-u-dl" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}" title="Download Recording">⬇</button></div>`
+        ? `<div style="display:flex;align-items:center;gap:6px;"><audio class="sar-audio-player" controls preload="metadata" src="${escapeHtml(c.recording_url)}" style="height:30px;width:190px;"></audio><button class="sar-btn sar-btn-sm sar-u-dl" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}" title="Download Recording">⬇</button></div>`
         : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
       const chkCell = recordingsOnly
         ? `<td><input type="checkbox" class="sar-rec-chk" data-idx="${idx}" /></td>`
@@ -1042,19 +1042,31 @@ function renderUnifiedLeadsPanel() {
   if (!rows.length) {
     return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No leads match the current filter.</p></div>`;
   }
+  const callsByLeadOrPhone = new Map();
+  for (const c of _state.data.calls) {
+    if (!c.recording_url) continue;
+    if (c.lead_id && !callsByLeadOrPhone.has(`id:${c.lead_id}`)) callsByLeadOrPhone.set(`id:${c.lead_id}`, c.recording_url);
+    const p10 = normalizePhone10(c.phone_number);
+    if (p10 && !callsByLeadOrPhone.has(`p:${p10}`)) callsByLeadOrPhone.set(`p:${p10}`, c.recording_url);
+  }
   const trs = rows
     .slice(0, 150)
     .map((l) => {
       const meta = getHospitalMeta(l);
       const phone = l.primary_phone || l.normalized_phone || "";
+      const recUrl = l.recording_url || callsByLeadOrPhone.get(`id:${l.id}`) || callsByLeadOrPhone.get(`p:${normalizePhone10(phone)}`) || "";
+      const audioHtml = recUrl
+        ? `<audio class="sar-audio-player" controls preload="metadata" src="${escapeHtml(recUrl)}" style="height:28px;width:175px;"></audio>`
+        : `<span style="font-size:11px;color:#94a3b8;">—</span>`;
       return `
       <tr>
-        <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(l.created_at))}</td>
+        <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(l.updated_at || l.created_at))}</td>
         <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
         <td style="font-weight:600;">${escapeHtml(l.patient_name || "Patient")}</td>
         <td style="font-family:monospace;">${escapeHtml(phone || "—")}</td>
         <td>${escapeHtml(l.treatment || "—")}</td>
         <td><span class="badge-pill in-progress">${escapeHtml(l.lead_status || "New")}</span></td>
+        <td>${audioHtml}</td>
         <td>
           <div style="display:flex;gap:4px;">
             <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(phone)}">📞</button>
@@ -1071,7 +1083,7 @@ function renderUnifiedLeadsPanel() {
       <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Leads (${rows.length})</h2></div>
       <div class="table-responsive">
         <table class="hummatic-table">
-          <thead><tr><th>Created</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Treatment</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Updated</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Treatment</th><th>Status</th><th>Latest Recording</th><th>Actions</th></tr></thead>
           <tbody>${trs}</tbody>
         </table>
       </div>
@@ -1236,6 +1248,14 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       bodyEl.innerHTML = renderUnifiedCallsPanel(true);
     }
 
+    // Single-active-audio guard + error fallback across Admin panel
+    bodyEl.querySelectorAll("audio.sar-audio-player").forEach((aud) => {
+      aud.addEventListener("play", () => {
+        document.querySelectorAll("audio").forEach((other) => {
+          if (other !== aud && !other.paused) other.pause();
+        });
+      });
+    });
     // Bind inline row actions
     bodyEl.querySelectorAll(".sar-u-dial").forEach((btn) => {
       btn.addEventListener("click", () => dialNumber(btn.getAttribute("data-phone")));
