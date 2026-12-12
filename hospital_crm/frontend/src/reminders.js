@@ -8,34 +8,46 @@ export const HOSPITAL_INFO = {
   SSM: {
     code: "SSM",
     id: "hosp-ssm-c13526e4",
-    name: "SSM Hospital",
-    city: "Bangalore",
-    location: "SSM Hospital, Bangalore",
-    helpline: "+91 80 4000 5000",
+    name: "SSM Multi Speciality Hospital, Hassan",
+    city: "Hassan",
+    location: "SSM Multi Speciality Hospital, Hassan",
+    address: "Opposite Shankar Mutt Road, Krishnaraja Pura, Hassan, Karnataka 573201",
+    helpline: "091871 48734",
+    hours: "Open 24 hours",
+    website: "https://ssmhospital.in/",
   },
   SHH: {
     code: "SHH",
     id: "hosp-shh-fd72cfcc",
-    name: "Santasa Hassan Hospital",
+    name: "Santasa IVF Centre, Hassan",
     city: "Hassan",
-    location: "Santasa Hassan Hospital, Hassan",
-    helpline: "+91 73536 05383",
+    location: "Santasa IVF Centre, Hassan",
+    address: "1st Floor, Shri Venkatadri 3rd, Ayyappa Swamy Temple Rd, next to Reliance Mart, Krishnaraja Pura, Hassan, Karnataka 573201",
+    helpline: "096200 99969",
+    hours: "Open · Closes 12 AM",
+    website: "https://www.santasafertility.com/",
   },
   SMH: {
     code: "SMH",
     id: "hosp-smh-42546563",
-    name: "Santasa Mysore Hospital",
+    name: "Santasa Fertility & IVF, Mysore",
     city: "Mysore",
-    location: "Santasa Mysore Hospital, Mysore",
-    helpline: "+91 73536 05383",
+    location: "Santasa Fertility & IVF, Mysore",
+    address: "963/1A, New Kanthraju Urs Road, Vedanta Hemmige Circle, opp. Rasik Honda Showroom, Lakshmipuram, Mysuru, Karnataka 570004",
+    helpline: "096200 99936",
+    hours: "Open · Closes 7:30 PM",
+    website: "https://www.santasafertility.com/",
   },
   EDC: {
     code: "EDC",
     id: "hosp-edc-7a8b9c0d",
     name: "Expert Diagnostic Center",
-    city: "Bangalore",
-    location: "Expert Diagnostic Center, Bangalore",
-    helpline: "+91 80 4000 5000",
+    city: "Hassan",
+    location: "Expert Diagnostic Center, Hassan",
+    address: "2444+2JW, Krishnaraja Pura, Hassan, Karnataka 573201",
+    helpline: "096060 79383",
+    hours: "Open 24 hours",
+    website: "http://expertdiagnostic.in/",
   },
 };
 
@@ -939,16 +951,20 @@ export function buildPersonalWhatsAppMessage({
   const name = (patientName || "Patient").trim() || "Patient";
   const whenText = formatPickerDateTime(dateStr, timeStr);
 
+  const fullAddr = hosp.address || hosp.location;
+  const hoursLine = hosp.hours ? `\n🕒 Hours: ${hosp.hours}` : "";
+  const webLine = hosp.website ? `\n🌐 Website: ${hosp.website}` : "";
+
   switch (templateType) {
     case "missed_call":
-      return `Dear ${name},\n\nWarm greetings from *${hosp.location}*! We noticed we missed your call earlier and wanted to personally reach out to assist you.\n\nWe have noted a callback/consultation slot for *${whenText}*.\n\nPlease reply here or call us on ${hosp.helpline} if another time works better for you.\n\nWarm regards,\n*${hosp.name}*`;
+      return `Dear ${name},\n\nWarm greetings from *${hosp.name}*! We noticed we missed your call earlier and wanted to personally reach out to assist you.\n\nWe have noted a callback/consultation slot for *${whenText}*.\n\n📍 Address: ${fullAddr}\n📞 Phone: ${hosp.helpline}${hoursLine}\n\nPlease reply here or call us if another time works better for you.\n\nWarm regards,\n*${hosp.name}*`;
     case "followup":
-      return `Dear ${name},\n\nThank you for speaking with us at *${hosp.location}*.\n\nAs discussed, I am following up regarding your care plan and have scheduled our next check-in for *${whenText}*.\n\nFeel free to message us anytime if you have questions before then.\n\nWarm regards,\n*${hosp.name} Patient Care*`;
+      return `Dear ${name},\n\nThank you for speaking with us at *${hosp.name}*.\n\nAs discussed, I am following up regarding your care plan and have scheduled our next check-in for *${whenText}*.\n\n📍 Address: ${fullAddr}\n📞 Phone: ${hosp.helpline}${hoursLine}\n\nFeel free to message us anytime if you have questions before then.\n\nWarm regards,\n*${hosp.name} Patient Care*`;
     case "diagnostic":
-      return `Dear ${name},\n\nGreetings from *${hosp.location}*!\n\nYour visit / diagnostic slot is scheduled for *${whenText}*.\n\nPlease carry any previous reports and arrive 10–15 minutes early.\n📍 Location: ${hosp.location}\n📞 Helpline: ${hosp.helpline}\n\nWe look forward to caring for you!`;
+      return `Dear ${name},\n\nGreetings from *${hosp.name}*!\n\nYour diagnostic / scan appointment is scheduled for *${whenText}*.\n\nPlease carry any previous reports and arrive 10–15 minutes early.\n📍 Address: ${fullAddr}\n📞 Phone: ${hosp.helpline}${hoursLine}${webLine}\n\nWe look forward to caring for you!`;
     case "appointment":
     default:
-      return `Dear ${name},\n\nWarm greetings from *${hosp.location}*!\n\nThis is a personal confirmation for your upcoming appointment on *${whenText}*.\n\n📍 Address: ${hosp.location}\n📞 Helpline: ${hosp.helpline}\n\nPlease arrive 15 minutes prior with any previous medical records. Reply to this message if you need any assistance!`;
+      return `Dear ${name},\n\nWarm greetings from *${hosp.name}*!\n\nThis is a personal confirmation for your upcoming appointment on *${whenText}*.\n\n📍 Address: ${fullAddr}\n📞 Phone: ${hosp.helpline}${hoursLine}${webLine}\n\nPlease arrive 15 minutes prior with any previous medical records. Reply to this message if you need any assistance!`;
   }
 }
 

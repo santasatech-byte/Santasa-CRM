@@ -4003,39 +4003,51 @@ let adminStaffBranchFilter = "ALL";
 const HOSPITAL_DIRECTORY = {
   SSM: {
     id: "hosp-ssm-c13526e4",
-    name: "SSM Hospital",
-    city: "Bangalore",
+    name: "SSM Multi Speciality Hospital, Hassan",
+    city: "Hassan",
     color: "#0891b2",
     badgeClass: "ssm",
-    defaultPhone: "+91 98860 11000",
-    specialization: "General, Ortho, Surgery & Infertility"
+    defaultPhone: "091871 48734",
+    address: "Opposite Shankar Mutt Road, Krishnaraja Pura, Hassan, Karnataka 573201",
+    hours: "Open 24 hours",
+    website: "https://ssmhospital.in/",
+    specialization: "Luxury Birthing, Neurosurgery, Orthopaedics & Advanced Surgery Care"
   },
   SHH: {
     id: "hosp-shh-fd72cfcc",
-    name: "Santasa Hassan Hospital",
+    name: "Santasa IVF Centre, Hassan",
     city: "Hassan",
     color: "#0d9488",
     badgeClass: "shh",
-    defaultPhone: "+91 94484 22000",
-    specialization: "Advanced IVF, ICSI & Endosurgery"
+    defaultPhone: "096200 99969",
+    address: "1st Floor, Shri Venkatadri 3rd, Ayyappa Swamy Temple Rd, next to Reliance Mart, Krishnaraja Pura, Hassan, Karnataka 573201",
+    hours: "Open · Closes 12 AM",
+    website: "https://www.santasafertility.com/",
+    specialization: "IVF, Fertility, Gynaecology & Maternity Care"
   },
   SMH: {
     id: "hosp-smh-42546563",
-    name: "Santasa Mysore Hospital",
+    name: "Santasa Fertility & IVF, Mysore",
     city: "Mysore",
     color: "#6366f1",
     badgeClass: "smh",
-    defaultPhone: "+91 94484 33000",
-    specialization: "Fertility, Embryology & Reproductive Genetics"
+    defaultPhone: "096200 99936",
+    address: "963/1A, New Kanthraju Urs Road, Vedanta Hemmige Circle, opp. Rasik Honda Showroom, Lakshmipuram, Mysuru, Karnataka 570004",
+    hours: "Open · Closes 7:30 PM",
+    website: "https://www.santasafertility.com/",
+    specialization: "IVF, Fertility, IUI, ICSI & Reproductive Medicine"
   },
   EDC: {
     id: "hosp-edc-7a8b9c0d",
     name: "Expert Diagnostic Center",
-    city: "Bangalore",
+    city: "Hassan",
     color: "#d97706",
     badgeClass: "edc",
-    defaultPhone: "+91 80 4000 5000",
-    specialization: "Diagnostic Imaging, Pathology & Lab Services"
+    defaultPhone: "096060 79383",
+    address: "2444+2JW, Krishnaraja Pura, Hassan, Karnataka 573201",
+    hours: "Open 24 hours",
+    website: "http://expertdiagnostic.in/",
+    specialization: "Medical Diagnostic Imaging, Pathology & Lab Services"
   }
 };
 
