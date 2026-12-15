@@ -61,7 +61,10 @@ class CallSyncService : Service() {
             this,
             "Service started (${SyncConfig.getHospitalCode(this)} / ${SyncConfig.getDeskLabel(this)})"
         )
-        executor.execute { DeviceMessageSyncManager.syncRecentSms(this) }
+        executor.execute {
+            DeviceMessageSyncManager.syncRecentSms(this)
+            DeviceMessageSyncManager.sendHeartbeat(this)
+        }
         return START_STICKY
     }
 

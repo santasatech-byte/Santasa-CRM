@@ -62,6 +62,7 @@ const _state = {
     reminders: [],
     staff: [],
     deviceMessages: [],
+    deviceHeartbeats: [],
     loadedAt: null,
   },
   loading: false,
@@ -306,6 +307,7 @@ export function setAdminData(partial = {}) {
   if (Array.isArray(partial.reminders)) _state.data.reminders = partial.reminders;
   if (Array.isArray(partial.staff)) _state.data.staff = partial.staff;
   if (Array.isArray(partial.deviceMessages)) _state.data.deviceMessages = partial.deviceMessages;
+  if (Array.isArray(partial.deviceHeartbeats)) _state.data.deviceHeartbeats = partial.deviceHeartbeats;
   _state.data.loadedAt = new Date().toISOString();
 }
 
@@ -316,13 +318,14 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
 
   _state.loading = true;
   try {
-    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes] = await Promise.allSettled([
+    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes, hbRes] = await Promise.allSettled([
       supabase.from("leads").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
       supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(2000),
       supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)").order("scheduled_at", { ascending: false }).limit(1000),
       supabase.from("reminders").select("*").order("created_at", { ascending: false }).limit(1000),
       supabase.from("profiles").select("*").order("full_name", { ascending: true }),
       supabase.from("device_messages").select("*").order("occurred_at", { ascending: false }).limit(1000),
+      supabase.from("device_heartbeats").select("*").order("last_seen_at", { ascending: false }).limit(100),
     ]);
 
     if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
@@ -344,6 +347,9 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
       _state.data.deviceMessages = msgRes.value.data;
     } else if (msgRes.status === "fulfilled" && msgRes.value.error) {
       console.warn("device_messages query skipped:", msgRes.value.error.message);
+    }
+    if (hbRes.status === "fulfilled" && !hbRes.value.error && Array.isArray(hbRes.value.data)) {
+      _state.data.deviceHeartbeats = hbRes.value.data;
     }
     _state.data.loadedAt = new Date().toISOString();
   } catch (err) {
@@ -1486,6 +1492,36 @@ function renderPhoneTrackerPanel() {
     }
   }
 
+  const hbs = (Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [])
+    .filter((hb) => (_state.unifiedScope === "ALL" || resolveHospitalCode(hb) === _state.unifiedScope))
+    .filter((hb) => (_state.phoneTrackerDevice === "ALL" || hb.device_id === _state.phoneTrackerDevice));
+
+  const healthStripHtml = hbs.length
+    ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:14px;">
+        ${hbs.map((hb) => {
+          const seenMs = hb.last_seen_at ? new Date(hb.last_seen_at).getTime() : 0;
+          const minsAgo = seenMs ? Math.max(0, Math.round((Date.now() - seenMs) / 60000)) : 9999;
+          const online = minsAgo <= 30;
+          const meta = getHospitalMeta(hb);
+          return `
+            <div style="background:#fff;border:1px solid ${online ? "#bbf7d0" : "#fecaca"};border-left:4px solid ${online ? "#16a34a" : "#dc2626"};border-radius:10px;padding:10px 12px;font-size:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <div><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span> <strong>${escapeHtml(hb.desk_label || hb.device_id)}</strong></div>
+                <span class="badge-pill ${online ? "completed" : "invalid"}">${online ? "🟢 Online" : `🔴 Offline (${minsAgo}m)`}</span>
+              </div>
+              <div style="color:#475569;display:flex;flex-wrap:wrap;gap:8px;font-size:11px;">
+                <span>🔋 ${hb.battery_pct ?? "—"}%</span>
+                <span>🔔 WA/Mail: <strong>${hb.notification_access ? "ON" : "OFF"}</strong></span>
+                <span>💬 SMS: <strong>${hb.sms_granted ? "ON" : "OFF"}</strong></span>
+                <span>📞 Calls: <strong>${hb.call_log_granted ? "ON" : "OFF"}</strong></span>
+                <span>🎙 Audio: <strong>${hb.audio_granted ? "ON" : "OFF"}</strong></span>
+                <span>v${escapeHtml(hb.app_version || "—")}</span>
+              </div>
+            </div>`;
+        }).join("")}
+      </div>`
+    : "";
+
   return `
     <div class="pt-filter-bar">
       <div class="pt-filter-group">
@@ -1498,6 +1534,7 @@ function renderPhoneTrackerPanel() {
         ${phones.length} physical phone${phones.length === 1 ? "" : "s"} tracked
       </div>
     </div>
+    ${healthStripHtml}
     ${kpiCardsHtml}
     ${subTabsHtml}
     <div class="content-card">

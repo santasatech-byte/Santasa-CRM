@@ -24,6 +24,7 @@ class CallLogSweepWorker(
         }
         CallSyncManager.syncPendingCalls(applicationContext)
         DeviceMessageSyncManager.syncRecentSms(applicationContext)
+        DeviceMessageSyncManager.sendHeartbeat(applicationContext)
         return Result.success()
     }
 

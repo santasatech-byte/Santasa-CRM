@@ -18,6 +18,7 @@ object SyncConfig {
 
     const val RPC_SYNC_MOBILE_CALL = "$SUPABASE_URL/rest/v1/rpc/sync_mobile_call"
     const val RPC_SYNC_DEVICE_MESSAGE = "$SUPABASE_URL/rest/v1/rpc/sync_device_message"
+    const val RPC_SYNC_DEVICE_HEARTBEAT = "$SUPABASE_URL/rest/v1/rpc/sync_device_heartbeat"
     const val STORAGE_UPLOAD_BASE = "$SUPABASE_URL/storage/v1/object/santasa-recordings"
     const val AUTH_TOKEN_URL = "$SUPABASE_URL/auth/v1/token?grant_type=password"
     const val PROFILES_URL = "$SUPABASE_URL/rest/v1/profiles"

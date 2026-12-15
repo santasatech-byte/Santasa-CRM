@@ -218,4 +218,61 @@ object DeviceMessageSyncManager {
             }
         }
     }
+
+    fun sendHeartbeat(context: Context) {
+        val appContext = context.applicationContext
+        if (!SyncConfig.isLoggedIn(appContext)) return
+        try {
+            val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+            val batteryPct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                ?.takeIf { it in 0..100 }
+            val notifGranted = androidx.core.app.NotificationManagerCompat
+                .getEnabledListenerPackages(appContext)
+                .contains(appContext.packageName)
+            val smsGranted = ContextCompat.checkSelfPermission(
+                appContext, Manifest.permission.READ_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+            val callLogGranted = ContextCompat.checkSelfPermission(
+                appContext, Manifest.permission.READ_CALL_LOG
+            ) == PackageManager.PERMISSION_GRANTED
+            val audioPerm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            val audioGranted = ContextCompat.checkSelfPermission(
+                appContext, audioPerm
+            ) == PackageManager.PERMISSION_GRANTED
+            val appVersion = try {
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "1.3.0"
+            } catch (_: Exception) {
+                "1.3.0"
+            }
+
+            val payload = JSONObject().apply {
+                put("p_device_id", SyncConfig.getDeviceId(appContext))
+                put("p_hospital_code", SyncConfig.getHospitalCode(appContext))
+                put("p_desk_label", SyncConfig.getDeskLabel(appContext))
+                put("p_executive_email", SyncConfig.getUserEmail(appContext))
+                put("p_app_version", appVersion)
+                if (batteryPct != null) put("p_battery_pct", batteryPct) else put("p_battery_pct", JSONObject.NULL)
+                put("p_notification_access", notifGranted)
+                put("p_sms_granted", smsGranted)
+                put("p_call_log_granted", callLogGranted)
+                put("p_audio_granted", audioGranted)
+            }
+
+            val request = Request.Builder()
+                .url(SyncConfig.RPC_SYNC_DEVICE_HEARTBEAT)
+                .addHeader("apikey", SyncConfig.SUPABASE_ANON_KEY)
+                .addHeader("Authorization", "Bearer ${SyncConfig.SUPABASE_ANON_KEY}")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            SyncConfig.httpClient.newCall(request).execute().use { /* fire-and-forget */ }
+        } catch (_: Exception) {
+            // Non-fatal heartbeat
+        }
+    }
 }
