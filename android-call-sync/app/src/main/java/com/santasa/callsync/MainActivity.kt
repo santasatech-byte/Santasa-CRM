@@ -3,6 +3,7 @@ package com.santasa.callsync
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -98,6 +99,10 @@ class MainActivity : AppCompatActivity() {
             requestBatteryUnrestricted()
         }
 
+        findViewById<Button>(R.id.btnNotificationAccess).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
         findViewById<Button>(R.id.btnStartService).setOnClickListener {
             startSyncService()
         }
@@ -164,8 +169,9 @@ class MainActivity : AppCompatActivity() {
         val fullName = SyncConfig.getFullName(this)
         val email = SyncConfig.getUserEmail(this)
         val role = SyncConfig.getUserRole(this)
+        val deviceId = SyncConfig.getDeviceId(this)
         val displayIdentity = if (fullName.isNotBlank()) "$fullName ($email)" else email
-        tvAccountInfo.text = "$displayIdentity • $role"
+        tvAccountInfo.text = "$displayIdentity • $role\nDevice ID: $deviceId"
 
         val hospName = SyncConfig.getHospitalName(this)
         val hospCode = SyncConfig.getHospitalCode(this)
@@ -288,7 +294,8 @@ class MainActivity : AppCompatActivity() {
         val perms = mutableListOf(
             Manifest.permission.READ_PHONE_STATE,
             Manifest.permission.READ_CALL_LOG,
-            Manifest.permission.READ_PHONE_NUMBERS
+            Manifest.permission.READ_PHONE_NUMBERS,
+            Manifest.permission.READ_SMS
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.READ_MEDIA_AUDIO)
@@ -307,16 +314,25 @@ class MainActivity : AppCompatActivity() {
         return pm.isIgnoringBatteryOptimizations(packageName)
     }
 
+    private fun isNotificationListenerEnabled(): Boolean {
+        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        val expected = ComponentName(this, DeviceNotificationListener::class.java).flattenToString()
+        return flat.split(':').any { it.equals(expected, ignoreCase = true) || it.startsWith("$packageName/") }
+    }
+
     private fun updatePermissionStatus() {
         val missing = requiredPermissions().filterNot { hasPermission(it) }
         val batteryOk = isBatteryUnrestricted()
+        val notifOk = isNotificationListenerEnabled()
+        val smsOk = hasPermission(Manifest.permission.READ_SMS)
         val permSummary = if (missing.isEmpty()) {
             "All runtime permissions granted"
         } else {
             "Missing: ${missing.joinToString { it.substringAfterLast('.') }}"
         }
         val batterySummary = if (batteryOk) "Battery: Unrestricted" else "Battery: Restricted (tap button)"
-        tvPermissionStatus.text = "$permSummary\n$batterySummary"
+        val channelSummary = "Notification Access: ${if (notifOk) "ON" else "OFF"} • SMS Sync: ${if (smsOk) "ON" else "OFF"}"
+        tvPermissionStatus.text = "$permSummary\n$batterySummary\n$channelSummary"
     }
 
     private fun requestAllPermissions() {

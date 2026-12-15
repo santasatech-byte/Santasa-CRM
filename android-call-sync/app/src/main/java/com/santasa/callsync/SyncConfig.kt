@@ -2,11 +2,13 @@ package com.santasa.callsync
 
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 object SyncConfig {
@@ -15,6 +17,7 @@ object SyncConfig {
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZkd3B4Y2RwemhyZW9udXRpdHJjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY4MzkzMTEsImV4cCI6MjEwMjQxNTMxMX0.tAuwylQZ29cXXopfWiQlqFTaD1jE7kK6EV4un66jCJE"
 
     const val RPC_SYNC_MOBILE_CALL = "$SUPABASE_URL/rest/v1/rpc/sync_mobile_call"
+    const val RPC_SYNC_DEVICE_MESSAGE = "$SUPABASE_URL/rest/v1/rpc/sync_device_message"
     const val STORAGE_UPLOAD_BASE = "$SUPABASE_URL/storage/v1/object/santasa-recordings"
     const val AUTH_TOKEN_URL = "$SUPABASE_URL/auth/v1/token?grant_type=password"
     const val PROFILES_URL = "$SUPABASE_URL/rest/v1/profiles"
@@ -34,9 +37,12 @@ object SyncConfig {
     private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
     private const val KEY_LAST_CALL_DATE = "last_synced_call_date"
     private const val KEY_SYNCED_CALL_KEYS = "synced_call_keys"
+    private const val KEY_SYNCED_MSG_KEYS = "synced_msg_keys"
+    private const val KEY_FALLBACK_DEVICE_ID = "fallback_device_id"
     private const val KEY_LOGS = "recent_logs"
     private const val MAX_LOG_LINES = 40
     private const val MAX_SYNCED_KEYS = 200
+    private const val MAX_MSG_KEYS = 400
 
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -155,9 +161,43 @@ object SyncConfig {
         prefs(context).edit().putLong(KEY_LAST_CALL_DATE, dateMs).apply()
     }
 
+    fun getDeviceId(context: Context): String {
+        val androidId = try {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        } catch (_: Exception) {
+            null
+        }
+        if (!androidId.isNullOrBlank()) {
+            return androidId.trim()
+        }
+        val p = prefs(context)
+        val existing = p.getString(KEY_FALLBACK_DEVICE_ID, null)
+        if (!existing.isNullOrBlank()) {
+            return existing
+        }
+        val generated = UUID.randomUUID().toString()
+        p.edit().putString(KEY_FALLBACK_DEVICE_ID, generated).apply()
+        return generated
+    }
+
     @Synchronized
-    fun isCallSynced(context: Context, key: String): Boolean {
-        val raw = prefs(context).getString(KEY_SYNCED_CALL_KEYS, null) ?: return false
+    fun isCallSynced(context: Context, key: String): Boolean =
+        isKeySynced(context, KEY_SYNCED_CALL_KEYS, key)
+
+    @Synchronized
+    fun markCallSynced(context: Context, key: String) =
+        markKeySynced(context, KEY_SYNCED_CALL_KEYS, key, MAX_SYNCED_KEYS)
+
+    @Synchronized
+    fun isMessageSynced(context: Context, key: String): Boolean =
+        isKeySynced(context, KEY_SYNCED_MSG_KEYS, key)
+
+    @Synchronized
+    fun markMessageSynced(context: Context, key: String) =
+        markKeySynced(context, KEY_SYNCED_MSG_KEYS, key, MAX_MSG_KEYS)
+
+    private fun isKeySynced(context: Context, prefsKey: String, key: String): Boolean {
+        val raw = prefs(context).getString(prefsKey, null) ?: return false
         return try {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
@@ -169,10 +209,9 @@ object SyncConfig {
         }
     }
 
-    @Synchronized
-    fun markCallSynced(context: Context, key: String) {
+    private fun markKeySynced(context: Context, prefsKey: String, key: String, maxKeys: Int) {
         val list = mutableListOf<String>()
-        val raw = prefs(context).getString(KEY_SYNCED_CALL_KEYS, null)
+        val raw = prefs(context).getString(prefsKey, null)
         if (!raw.isNullOrBlank()) {
             try {
                 val arr = JSONArray(raw)
@@ -187,10 +226,10 @@ object SyncConfig {
             }
         }
         list.add(key)
-        val trimmed = if (list.size > MAX_SYNCED_KEYS) list.takeLast(MAX_SYNCED_KEYS) else list
+        val trimmed = if (list.size > maxKeys) list.takeLast(maxKeys) else list
         val out = JSONArray()
         trimmed.forEach { out.put(it) }
-        prefs(context).edit().putString(KEY_SYNCED_CALL_KEYS, out.toString()).apply()
+        prefs(context).edit().putString(prefsKey, out.toString()).apply()
     }
 
     @Synchronized

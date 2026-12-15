@@ -61,14 +61,17 @@ const _state = {
     followups: [],
     reminders: [],
     staff: [],
+    deviceMessages: [],
     loadedAt: null,
   },
   loading: false,
   reportPeriod: "daily", // daily | weekly | monthly
   reportScope: "ALL", // ALL | SSM | SHH | SMH | EDC
-  unifiedTab: "reports", // reports | calls | leads | followups | reminders | recordings
+  unifiedTab: "reports", // reports | calls | leads | followups | reminders | recordings | phone-tracker
   unifiedScope: "ALL",
   unifiedSearch: "",
+  phoneTrackerDevice: "ALL", // ALL | <hospitalCode>::<deviceId|desk:label>
+  phoneTrackerChannel: "calls", // calls | sms | whatsapp | email
   callDirectionFilter: "ALL",
   callStatusFilter: "ALL",
   leadStatusFilter: "ALL",
@@ -301,6 +304,7 @@ export function setAdminData(partial = {}) {
   if (Array.isArray(partial.followups)) _state.data.followups = partial.followups;
   if (Array.isArray(partial.reminders)) _state.data.reminders = partial.reminders;
   if (Array.isArray(partial.staff)) _state.data.staff = partial.staff;
+  if (Array.isArray(partial.deviceMessages)) _state.data.deviceMessages = partial.deviceMessages;
   _state.data.loadedAt = new Date().toISOString();
 }
 
@@ -311,12 +315,13 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
 
   _state.loading = true;
   try {
-    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes] = await Promise.allSettled([
+    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes] = await Promise.allSettled([
       supabase.from("leads").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
       supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(2000),
       supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)").order("scheduled_at", { ascending: false }).limit(1000),
       supabase.from("reminders").select("*").order("created_at", { ascending: false }).limit(1000),
       supabase.from("profiles").select("*").order("full_name", { ascending: true }),
+      supabase.from("device_messages").select("*").order("occurred_at", { ascending: false }).limit(1000),
     ]);
 
     if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
@@ -333,6 +338,11 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
     }
     if (staffRes.status === "fulfilled" && !staffRes.value.error && Array.isArray(staffRes.value.data)) {
       _state.data.staff = staffRes.value.data;
+    }
+    if (msgRes.status === "fulfilled" && !msgRes.value.error && Array.isArray(msgRes.value.data)) {
+      _state.data.deviceMessages = msgRes.value.data;
+    } else if (msgRes.status === "fulfilled" && msgRes.value.error) {
+      console.warn("device_messages query skipped:", msgRes.value.error.message);
     }
     _state.data.loadedAt = new Date().toISOString();
   } catch (err) {
@@ -1177,6 +1187,324 @@ function renderUnifiedRemindersPanel() {
     </div>`;
 }
 
+function getPhoneKey(row) {
+  if (!row) return null;
+  const hCode = resolveHospitalCode(row);
+  const devId = String(row.device_id || "").trim();
+  const desk = String(row.desk_label || "").trim();
+  if (!devId && !desk) return null;
+  return `${hCode}::${devId || `desk:${desk}`}`;
+}
+
+function collectDistinctPhones(calls = [], messages = [], scope = "ALL") {
+  const map = new Map();
+  const ingest = (row) => {
+    const hCode = resolveHospitalCode(row);
+    if (scope !== "ALL" && hCode !== scope) return;
+    const key = getPhoneKey(row);
+    if (!key) return;
+    const devId = String(row.device_id || "").trim();
+    const desk = String(row.desk_label || "").trim();
+    const email = String(row.executive_email || "").trim();
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, {
+        key,
+        hospitalCode: hCode,
+        deviceId: devId,
+        deskLabel: desk,
+        executiveEmail: email,
+      });
+    } else {
+      if (!existing.deviceId && devId) existing.deviceId = devId;
+      if (!existing.deskLabel && desk) existing.deskLabel = desk;
+      if (!existing.executiveEmail && email) existing.executiveEmail = email;
+    }
+  };
+  for (const m of messages) ingest(m);
+  for (const c of calls) ingest(c);
+
+  return Array.from(map.values())
+    .map((p) => {
+      const shortDev = p.deviceId ? p.deviceId.slice(0, 8) : "";
+      const namePart = p.deskLabel || (p.deviceId ? `Device ${shortDev}` : "Phone");
+      const idSuffix = p.deskLabel && shortDev ? ` · ${shortDev}` : "";
+      return {
+        ...p,
+        label: `${p.hospitalCode} — ${namePart}${idSuffix}`,
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function renderPhoneTrackerPanel() {
+  const phones = collectDistinctPhones(_state.data.calls, _state.data.deviceMessages, _state.unifiedScope);
+  if (_state.phoneTrackerDevice !== "ALL" && !phones.some((p) => p.key === _state.phoneTrackerDevice)) {
+    _state.phoneTrackerDevice = "ALL";
+  }
+
+  const matchesDevice = (row) => {
+    if (_state.phoneTrackerDevice === "ALL") return true;
+    return getPhoneKey(row) === _state.phoneTrackerDevice;
+  };
+
+  const scopedCalls = filterByScopeAndSearch(
+    _state.data.calls,
+    (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""} ${c.desk_label || ""} ${c.device_id || ""}`
+  ).filter(matchesDevice);
+
+  const scopedMessages = filterByScopeAndSearch(
+    _state.data.deviceMessages,
+    (m) =>
+      `${m.sender_name || ""} ${m.sender_contact || ""} ${m.normalized_phone || ""} ${m.subject || ""} ${m.message_preview || ""} ${m.desk_label || ""} ${m.device_id || ""} ${m.reply_status || ""}`
+  ).filter(matchesDevice);
+
+  // Compute 4 channel KPIs for the selected Hospital / Phone
+  const callStats = {
+    total: scopedCalls.length,
+    incoming: scopedCalls.filter(isIncomingCall).length,
+    outgoing: scopedCalls.filter(isOutgoingCall).length,
+    missed: scopedCalls.filter((c) => isPendingMissedCall(c.status)).length,
+  };
+
+  const calcMsgStats = (ch) => {
+    const list = scopedMessages.filter((m) => (m.channel || "").toLowerCase() === ch);
+    const incoming = list.filter((m) => (m.direction || "").toLowerCase() === "incoming");
+    const outgoing = list.filter((m) => (m.direction || "").toLowerCase() === "outgoing" || m.reply_status === "sent");
+    const replied = incoming.filter((m) => m.reply_status === "replied").length;
+    const noReply = incoming.filter((m) => m.reply_status === "no_reply").length;
+    return {
+      total: list.length,
+      received: incoming.length,
+      sent: outgoing.length,
+      replied,
+      noReply,
+      rows: list,
+    };
+  };
+
+  const smsStats = calcMsgStats("sms");
+  const waStats = calcMsgStats("whatsapp");
+  const mailStats = calcMsgStats("email");
+
+  const hospOpts = [
+    `<option value="ALL" ${_state.unifiedScope === "ALL" ? "selected" : ""}>All 4 Hospitals</option>`,
+    ...HOSPITAL_CODES.map(
+      (c) => `<option value="${c}" ${_state.unifiedScope === c ? "selected" : ""}>${c} — ${escapeHtml(HOSPITALS[c].name)}</option>`
+    ),
+  ].join("");
+
+  const phoneOpts = [
+    `<option value="ALL" ${_state.phoneTrackerDevice === "ALL" ? "selected" : ""}>All Phones (${phones.length})</option>`,
+    ...phones.map(
+      (p) => `<option value="${escapeHtml(p.key)}" ${_state.phoneTrackerDevice === p.key ? "selected" : ""}>${escapeHtml(p.label)}</option>`
+    ),
+  ].join("");
+
+  const activeChan = _state.phoneTrackerChannel || "calls";
+
+  const kpiCardsHtml = `
+    <div class="pt-kpi-grid">
+      <div class="pt-kpi-card calls ${activeChan === "calls" ? "active" : ""}" data-pt-chan="calls" title="View Calls">
+        <div class="pt-kpi-title"><span>📞 Calls</span><span>${callStats.total}</span></div>
+        <div class="pt-kpi-main">${callStats.total}</div>
+        <div class="pt-kpi-metrics">
+          <span>In: <strong>${callStats.incoming}</strong></span>
+          <span>Out: <strong>${callStats.outgoing}</strong></span>
+          <span class="pt-noreply-stat">Missed: <strong>${callStats.missed}</strong></span>
+        </div>
+      </div>
+      <div class="pt-kpi-card sms ${activeChan === "sms" ? "active" : ""}" data-pt-chan="sms" title="View SMS Messages">
+        <div class="pt-kpi-title"><span>💬 Messages (SMS)</span><span>${smsStats.total}</span></div>
+        <div class="pt-kpi-main">${smsStats.received} <span style="font-size:12px;font-weight:600;color:#64748b;">recv</span></div>
+        <div class="pt-kpi-metrics">
+          <span>Sent: <strong>${smsStats.sent}</strong></span>
+          <span class="pt-noreply-stat">No Reply: <strong>${smsStats.noReply}</strong></span>
+        </div>
+      </div>
+      <div class="pt-kpi-card whatsapp ${activeChan === "whatsapp" ? "active" : ""}" data-pt-chan="whatsapp" title="View WhatsApp Messages">
+        <div class="pt-kpi-title"><span>🟢 WhatsApp</span><span>${waStats.total}</span></div>
+        <div class="pt-kpi-main">${waStats.received} <span style="font-size:12px;font-weight:600;color:#64748b;">recv</span></div>
+        <div class="pt-kpi-metrics">
+          <span>Replied: <strong>${waStats.replied}</strong></span>
+          <span class="pt-noreply-stat">No Reply: <strong>${waStats.noReply}</strong></span>
+        </div>
+      </div>
+      <div class="pt-kpi-card email ${activeChan === "email" ? "active" : ""}" data-pt-chan="email" title="View Mails">
+        <div class="pt-kpi-title"><span>✉️ Mails</span><span>${mailStats.total}</span></div>
+        <div class="pt-kpi-main">${mailStats.received} <span style="font-size:12px;font-weight:600;color:#64748b;">recv</span></div>
+        <div class="pt-kpi-metrics">
+          <span>Replied: <strong>${mailStats.replied}</strong></span>
+          <span class="pt-noreply-stat">No Reply: <strong>${mailStats.noReply}</strong></span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const subTabs = [
+    { id: "calls", label: "📞 Calls", count: callStats.total, noReply: callStats.missed },
+    { id: "sms", label: "💬 Messages", count: smsStats.total, noReply: smsStats.noReply },
+    { id: "whatsapp", label: "🟢 WhatsApp", count: waStats.total, noReply: waStats.noReply },
+    { id: "email", label: "✉️ Mails", count: mailStats.total, noReply: mailStats.noReply },
+  ];
+
+  const subTabsHtml = `
+    <div class="pt-subtabs">
+      ${subTabs
+        .map(
+          (st) => `
+          <button class="pt-subtab-btn ${activeChan === st.id ? "active" : ""}" data-pt-chan="${st.id}">
+            ${st.label} <span class="sar-badge-count">${st.count}</span>
+            ${st.noReply > 0 ? `<span class="pt-noreply-pill">${st.noReply} pending</span>` : ""}
+          </button>`
+        )
+        .join("")}
+    </div>
+  `;
+
+  let tableContentHtml = "";
+  if (activeChan === "calls") {
+    if (!scopedCalls.length) {
+      tableContentHtml = `<p style="text-align:center;color:#64748b;padding:1.5rem;">No calls match the selected hospital / phone filter.</p>`;
+    } else {
+      const trs = scopedCalls
+        .slice(0, 150)
+        .map((c) => {
+          const meta = getHospitalMeta(c);
+          const inc = isIncomingCall(c);
+          const desk = c.desk_label || "Unassigned Desk";
+          const devId = c.device_id || "";
+          const audioHtml = c.recording_url
+            ? `<audio class="sar-audio-player" controls preload="metadata" src="${escapeHtml(c.recording_url)}" style="height:28px;width:170px;"></audio>`
+            : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
+          return `
+          <tr>
+            <td style="font-size:12px;color:#64748b;white-space:nowrap;">${escapeHtml(formatDateTime(c.started_at || c.created_at))}</td>
+            <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+            <td>
+              <div class="pt-device-chip">
+                <span class="pt-device-desk">${escapeHtml(desk)}</span>
+                ${devId ? `<span class="pt-device-id" title="${escapeHtml(devId)}">${escapeHtml(devId.slice(0, 12))}</span>` : ""}
+              </div>
+            </td>
+            <td style="font-weight:600;">${escapeHtml(c.patient_name || "Direct Line")}</td>
+            <td style="font-family:monospace;">${escapeHtml(c.phone_number || "—")}</td>
+            <td><span class="badge-pill ${inc ? "incoming" : "outgoing"}">${inc ? "Incoming" : "Outgoing"}</span></td>
+            <td>${c.duration || 0}s</td>
+            <td><span class="badge-pill ${isPendingMissedCall(c.status) ? "invalid" : isCallbackStatus(c.status) ? "converted" : "completed"}">${escapeHtml(c.status || "Completed")}</span></td>
+            <td>${audioHtml}</td>
+            <td>
+              <div style="display:flex;gap:4px;">
+                <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(c.phone_number || "")}">📞</button>
+                <button class="sar-btn sar-btn-sm sar-btn-wa sar-pt-wa" data-phone="${escapeHtml(c.phone_number || "")}" data-name="${escapeHtml(c.patient_name || "Patient")}" data-hosp="${meta.code}">💬</button>
+                <button class="sar-btn sar-btn-sm sar-u-lead" data-lead="${escapeHtml(c.lead_id || "")}" data-phone="${escapeHtml(c.phone_number || "")}">👤</button>
+              </div>
+            </td>
+          </tr>`;
+        })
+        .join("");
+
+      tableContentHtml = `
+        <div class="table-responsive">
+          <table class="hummatic-table">
+            <thead><tr><th>Time</th><th>Branch</th><th>Phone / Desk</th><th>Patient</th><th>Number</th><th>Direction</th><th>Duration</th><th>Status</th><th>Audio</th><th>Actions</th></tr></thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>`;
+    }
+  } else {
+    const channelRows =
+      activeChan === "sms" ? smsStats.rows : activeChan === "whatsapp" ? waStats.rows : mailStats.rows;
+    const channelTitle =
+      activeChan === "sms" ? "SMS Messages" : activeChan === "whatsapp" ? "WhatsApp Messages" : "Mails";
+
+    if (!channelRows.length) {
+      tableContentHtml = `<p style="text-align:center;color:#64748b;padding:1.5rem;">No ${channelTitle} synced yet for the selected hospital / phone.</p>`;
+    } else {
+      const trs = channelRows
+        .slice(0, 200)
+        .map((m) => {
+          const meta = getHospitalMeta(m);
+          const isIncoming = (m.direction || "").toLowerCase() === "incoming";
+          const status = m.reply_status || (isIncoming ? "no_reply" : "sent");
+          const isNoReply = status === "no_reply";
+          const statusBadge =
+            status === "no_reply"
+              ? `<span class="pt-status-badge pt-no-reply">⚠ No Reply</span>`
+              : status === "replied"
+              ? `<span class="pt-status-badge pt-replied">✓ Replied</span>`
+              : `<span class="pt-status-badge pt-sent">↗ Sent</span>`;
+          const desk = m.desk_label || "Unassigned Desk";
+          const devId = m.device_id || "";
+          const phoneForAction = m.normalized_phone || (/\d{7,}/.test(m.sender_contact || "") ? m.sender_contact : "");
+
+          return `
+          <tr class="${isNoReply ? "pt-row-noreply" : ""}">
+            <td style="font-size:12px;color:#64748b;white-space:nowrap;">${escapeHtml(formatDateTime(m.occurred_at || m.created_at))}</td>
+            <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+            <td>
+              <div class="pt-device-chip">
+                <span class="pt-device-desk">${escapeHtml(desk)}</span>
+                ${devId ? `<span class="pt-device-id" title="${escapeHtml(devId)}">${escapeHtml(devId.slice(0, 12))}</span>` : ""}
+              </div>
+            </td>
+            <td>
+              <div style="font-weight:600;">${escapeHtml(m.sender_name || "Unknown")}</div>
+              <div style="font-family:monospace;font-size:11.5px;color:#64748b;">${escapeHtml(m.sender_contact || m.normalized_phone || "—")}</div>
+            </td>
+            <td><span class="badge-pill ${isIncoming ? "incoming" : "outgoing"}">${isIncoming ? "Incoming" : "Outgoing"}</span></td>
+            <td>
+              <div class="pt-msg-preview">
+                ${m.subject ? `<div class="pt-msg-subject">${escapeHtml(m.subject)}</div>` : ""}
+                <div>${escapeHtml(m.message_preview || "—")}</div>
+              </div>
+            </td>
+            <td>${statusBadge}</td>
+            <td>
+              ${
+                phoneForAction
+                  ? `<div style="display:flex;gap:4px;">
+                      <button class="sar-btn sar-btn-sm sar-btn-dial sar-u-dial" data-phone="${escapeHtml(phoneForAction)}" title="Call">📞</button>
+                      <button class="sar-btn sar-btn-sm sar-btn-wa sar-pt-wa" data-phone="${escapeHtml(phoneForAction)}" data-name="${escapeHtml(m.sender_name || "Patient")}" data-hosp="${meta.code}" title="WhatsApp">💬</button>
+                      <button class="sar-btn sar-btn-sm sar-u-lead" data-lead="" data-phone="${escapeHtml(phoneForAction)}" title="Open/Create Lead">👤</button>
+                    </div>`
+                  : `<span style="font-size:11px;color:#94a3b8;">—</span>`
+              }
+            </td>
+          </tr>`;
+        })
+        .join("");
+
+      tableContentHtml = `
+        <div class="table-responsive">
+          <table class="hummatic-table">
+            <thead><tr><th>Time</th><th>Branch</th><th>Phone / Desk</th><th>Sender</th><th>Direction</th><th>Message Preview</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>`;
+    }
+  }
+
+  return `
+    <div class="pt-filter-bar">
+      <div class="pt-filter-group">
+        <span class="pt-filter-label">Hospital</span>
+        <select id="sarPtHospital" class="hummatic-select" style="width:200px;">${hospOpts}</select>
+        <span class="pt-filter-label" style="margin-left:6px;">Individual Phone</span>
+        <select id="sarPtDevice" class="hummatic-select" style="width:270px;">${phoneOpts}</select>
+      </div>
+      <div style="font-size:12px;color:#64748b;font-weight:600;">
+        ${phones.length} physical phone${phones.length === 1 ? "" : "s"} tracked
+      </div>
+    </div>
+    ${kpiCardsHtml}
+    ${subTabsHtml}
+    <div class="content-card">
+      ${tableContentHtml}
+    </div>
+  `;
+}
+
 export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   injectStyles();
   const root =
@@ -1195,6 +1523,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   const fupCount = filterByScopeAndSearch(_state.data.followups, () => "").length;
   const remCount = filterByScopeAndSearch(_state.data.reminders, () => "").length;
   const recCount = filterByScopeAndSearch(_state.data.calls.filter((c) => Boolean(c.recording_url)), () => "").length;
+  const phoneMsgCount = filterByScopeAndSearch(_state.data.deviceMessages, () => "").length;
 
   const hospOpts = [
     `<option value="ALL" ${_state.unifiedScope === "ALL" ? "selected" : ""}>🌐 All 4 Hospitals</option>`,
@@ -1210,6 +1539,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     { id: "followups", label: "📅 Followups", count: fupCount },
     { id: "reminders", label: "🔔 Reminders", count: remCount },
     { id: "recordings", label: "🎙 Recordings", count: recCount },
+    { id: "phone-tracker", label: "📱 Phone Tracker", count: phoneMsgCount },
   ];
 
   const tabsHtml = tabs
@@ -1251,6 +1581,8 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       bodyEl.innerHTML = renderUnifiedRemindersPanel();
     } else if (_state.unifiedTab === "recordings") {
       bodyEl.innerHTML = renderUnifiedCallsPanel(true);
+    } else if (_state.unifiedTab === "phone-tracker") {
+      bodyEl.innerHTML = renderPhoneTrackerPanel();
     }
 
     // Single-active-audio guard + error fallback across Admin panel
@@ -1329,6 +1661,31 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       btn.addEventListener("click", () => {
         const r = _state.data.reminders.find((x) => String(x.id) === btn.getAttribute("data-rem"));
         if (r) triggerWhatsApp(r);
+      });
+    });
+    bodyEl.querySelectorAll(".sar-pt-wa").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        triggerWhatsApp({
+          phone: btn.getAttribute("data-phone") || "",
+          patientName: btn.getAttribute("data-name") || "Patient",
+          hospitalCode: btn.getAttribute("data-hosp") || "SSM",
+        });
+      });
+    });
+    bodyEl.querySelector("#sarPtHospital")?.addEventListener("change", (e) => {
+      _state.unifiedScope = e.target.value || "ALL";
+      _state.reportScope = _state.unifiedScope;
+      _state.phoneTrackerDevice = "ALL";
+      renderUnifiedAdminCenter(root);
+    });
+    bodyEl.querySelector("#sarPtDevice")?.addEventListener("change", (e) => {
+      _state.phoneTrackerDevice = e.target.value || "ALL";
+      renderUnifiedBody();
+    });
+    bodyEl.querySelectorAll("[data-pt-chan]").forEach((el) => {
+      el.addEventListener("click", () => {
+        _state.phoneTrackerChannel = el.getAttribute("data-pt-chan") || "calls";
+        renderUnifiedBody();
       });
     });
     return reportObj;

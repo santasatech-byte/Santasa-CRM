@@ -61,6 +61,7 @@ class CallSyncService : Service() {
             this,
             "Service started (${SyncConfig.getHospitalCode(this)} / ${SyncConfig.getDeskLabel(this)})"
         )
+        executor.execute { DeviceMessageSyncManager.syncRecentSms(this) }
         return START_STICKY
     }
 
@@ -194,6 +195,7 @@ class CallSyncService : Service() {
         try {
             Thread.sleep(2000L)
             CallSyncManager.syncPendingCalls(this)
+            DeviceMessageSyncManager.syncRecentSms(this)
         } catch (_: InterruptedException) {
             // Service shutting down
         } finally {

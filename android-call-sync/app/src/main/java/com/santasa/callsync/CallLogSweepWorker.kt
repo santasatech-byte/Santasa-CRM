@@ -23,6 +23,7 @@ class CallLogSweepWorker(
             return Result.success()
         }
         CallSyncManager.syncPendingCalls(applicationContext)
+        DeviceMessageSyncManager.syncRecentSms(applicationContext)
         return Result.success()
     }
 
