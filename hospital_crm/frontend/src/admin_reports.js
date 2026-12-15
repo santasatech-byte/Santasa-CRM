@@ -67,7 +67,8 @@ const _state = {
   loading: false,
   reportPeriod: "daily", // daily | weekly | monthly
   reportScope: "ALL", // ALL | SSM | SHH | SMH | EDC
-  unifiedTab: "reports", // reports | calls | leads | followups | reminders | recordings | phone-tracker
+  unifiedTab: "reports", // reports | eod-report | calls | leads | followups | reminders | recordings | phone-tracker
+  eodSectionFilter: "all", // all | daily | weekly | monthly
   unifiedScope: "ALL",
   unifiedSearch: "",
   phoneTrackerDevice: "ALL", // ALL | <hospitalCode>::<deviceId|desk:label>
@@ -1505,6 +1506,179 @@ function renderPhoneTrackerPanel() {
   `;
 }
 
+function computeEodPeriodData(period, scope = _state.unifiedScope) {
+  const base = computeHospitalReport({ period, scope });
+  const { startDate, endDate } = getPeriodBounds(period, new Date());
+  const startMs = startDate.getTime();
+  const endMs = endDate.getTime();
+  const calls = Array.isArray(_state.data?.calls) ? _state.data.calls : [];
+  const msgs = Array.isArray(_state.data?.deviceMessages) ? _state.data.deviceMessages : [];
+
+  const rows = base.byHospital.map((h) => {
+    const hCalls = calls.filter((c) => resolveHospitalCode(c) === h.code && inRange(c.started_at || c.created_at, startMs, endMs));
+    const hMsgs = msgs.filter((m) => resolveHospitalCode(m) === h.code && inRange(m.occurred_at || m.created_at, startMs, endMs));
+
+    const recordedCalls = hCalls.filter((c) => Boolean(c.recording_url)).length;
+    const connectedCalls = hCalls.filter((c) => Number(c.duration || 0) > 0 || (c.status || "").toLowerCase() === "completed").length;
+
+    const deviceSet = new Set();
+    hCalls.forEach((c) => {
+      const k = c.provider_metadata?.device_id || c.provider_metadata?.desk_label || c.executive_id;
+      if (k) deviceSet.add(String(k));
+    });
+    hMsgs.forEach((m) => {
+      const k = m.device_id || m.desk_label || m.executive_email;
+      if (k) deviceSet.add(String(k));
+    });
+
+    const wa = hMsgs.filter((m) => m.channel === "whatsapp");
+    const sms = hMsgs.filter((m) => m.channel === "sms");
+    const mail = hMsgs.filter((m) => m.channel === "email");
+
+    return {
+      ...h,
+      connectedDevices: deviceSet.size,
+      connectedCalls,
+      recordedCalls,
+      waRecv: wa.filter((m) => m.direction === "incoming").length,
+      waReplied: wa.filter((m) => m.direction === "incoming" && m.reply_status === "replied").length,
+      waNoReply: wa.filter((m) => m.direction === "incoming" && m.reply_status === "no_reply").length,
+      smsRecv: sms.filter((m) => m.direction === "incoming").length,
+      smsSent: sms.filter((m) => m.direction === "outgoing").length,
+      smsNoReply: sms.filter((m) => m.direction === "incoming" && m.reply_status === "no_reply").length,
+      mailRecv: mail.filter((m) => m.direction === "incoming").length,
+      mailNoReply: mail.filter((m) => m.direction === "incoming" && m.reply_status === "no_reply").length,
+    };
+  });
+
+  const totals = rows.reduce(
+    (acc, r) => {
+      acc.connectedDevices += r.connectedDevices;
+      acc.totalCalls += r.totalCalls;
+      acc.incoming += r.incoming;
+      acc.outgoing += r.outgoing;
+      acc.missedCalls += r.missedCalls;
+      acc.connectedCalls += r.connectedCalls;
+      acc.recordedCalls += r.recordedCalls;
+      acc.waRecv += r.waRecv;
+      acc.waReplied += r.waReplied;
+      acc.waNoReply += r.waNoReply;
+      acc.smsRecv += r.smsRecv;
+      acc.smsSent += r.smsSent;
+      acc.smsNoReply += r.smsNoReply;
+      acc.mailRecv += r.mailRecv;
+      acc.mailNoReply += r.mailNoReply;
+      acc.newLeads += r.newLeads;
+      acc.followupsTaken += r.followupsTaken;
+      return acc;
+    },
+    {
+      connectedDevices: 0, totalCalls: 0, incoming: 0, outgoing: 0, missedCalls: 0,
+      connectedCalls: 0, recordedCalls: 0, waRecv: 0, waReplied: 0, waNoReply: 0,
+      smsRecv: 0, smsSent: 0, smsNoReply: 0, mailRecv: 0, mailNoReply: 0,
+      newLeads: 0, followupsTaken: 0,
+    }
+  );
+
+  return { period, startIso: base.startIso, endIso: base.endIso, rows, totals };
+}
+
+function renderEodSectionCard(title, subtitle, eod) {
+  const rowsHtml = eod.rows.map((r) => `
+    <tr class="eod-tenant-row" data-eod-hosp="${r.code}" style="cursor:pointer;" title="Click to open ${r.code} in Phone Tracker">
+      <td>
+        <span class="tenant-pill ${r.badgeClass}">${r.code}</span>
+        <strong>${escapeHtml(r.name)}</strong>
+        <div style="font-size:11px;color:#64748b;margin-top:2px;">📱 ${r.connectedDevices} connected phone${r.connectedDevices === 1 ? "" : "s"}</div>
+      </td>
+      <td><strong>${r.totalCalls}</strong> <span style="font-size:11px;color:#64748b;">(${r.incoming}↓ ${r.outgoing}↑)</span></td>
+      <td><span class="badge-pill ${r.missedCalls > 0 ? "invalid" : "completed"}">${r.missedCalls}</span></td>
+      <td><strong>${r.recordedCalls}</strong> / ${r.connectedCalls}</td>
+      <td>${r.waRecv} <span style="font-size:11px;color:#15803d;">(${r.waReplied}✓)</span> ${r.waNoReply > 0 ? `<span class="pt-status-badge pt-status-noreply">${r.waNoReply} pending</span>` : ""}</td>
+      <td>${r.smsRecv}↓ / ${r.smsSent}↑ ${r.smsNoReply > 0 ? `<span class="pt-status-badge pt-status-noreply">${r.smsNoReply}</span>` : ""}</td>
+      <td>${r.mailRecv} ${r.mailNoReply > 0 ? `<span class="pt-status-badge pt-status-noreply">${r.mailNoReply} pending</span>` : ""}</td>
+      <td>${r.newLeads}</td>
+      <td><span class="badge-pill converted">${r.followupsTaken}</span></td>
+    </tr>`).join("");
+
+  const t = eod.totals;
+  return `
+    <div class="content-card" style="margin-bottom:16px;">
+      <div class="section-heading-teal" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="teal-bar"></span>
+          <h2>${escapeHtml(title)}</h2>
+          <span style="font-size:12px;color:#64748b;font-weight:500;">(${escapeHtml(subtitle)})</span>
+        </div>
+        <div style="font-size:12px;color:#475569;font-weight:600;">
+          📱 ${t.connectedDevices} Phones • 📞 ${t.totalCalls} Calls • 🎙 ${t.recordedCalls} Recs • 💬 ${t.waNoReply} WA Pending
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead>
+            <tr>
+              <th>Connected Tenant</th>
+              <th>Calls (In/Out)</th>
+              <th>Missed</th>
+              <th>Recorded</th>
+              <th>WhatsApp</th>
+              <th>SMS (In/Out)</th>
+              <th>Mails</th>
+              <th>New Leads</th>
+              <th>Followups Taken</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+            <tr style="background:#f8fafc;font-weight:700;border-top:2px solid #cbd5e1;">
+              <td>Network Total (${eod.rows.length} Tenants)</td>
+              <td>${t.totalCalls} (${t.incoming}↓ ${t.outgoing}↑)</td>
+              <td>${t.missedCalls}</td>
+              <td>${t.recordedCalls} / ${t.connectedCalls}</td>
+              <td>${t.waRecv} (${t.waReplied}✓ / ${t.waNoReply} pending)</td>
+              <td>${t.smsRecv}↓ / ${t.smsSent}↑</td>
+              <td>${t.mailRecv} (${t.mailNoReply} pending)</td>
+              <td>${t.newLeads}</td>
+              <td>${t.followupsTaken}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderEodReportPanel() {
+  const sections = [
+    { key: "daily", title: "📅 Day EOD Report (Today)", subtitle: "Today 00:00 → Now" },
+    { key: "weekly", title: "📆 Week EOD Report (Last 7 Days)", subtitle: "Rolling 7-Day Window" },
+    { key: "monthly", title: "🗓 Month EOD Report (Last 30 Days)", subtitle: "Rolling 30-Day Window" },
+  ];
+  const activeSections = _state.eodSectionFilter === "all"
+    ? sections
+    : sections.filter((s) => s.key === _state.eodSectionFilter);
+
+  const cardsHtml = activeSections
+    .map((s) => renderEodSectionCard(s.title, s.subtitle, computeEodPeriodData(s.key, _state.unifiedScope)))
+    .join("");
+
+  return `
+    <div class="sar-toolbar" style="margin-bottom:14px;">
+      <div class="sar-btn-group">
+        <button class="sar-tab-btn ${_state.eodSectionFilter === "all" ? "active" : ""}" data-eod-view="all">All (Day + Week + Month)</button>
+        <button class="sar-tab-btn ${_state.eodSectionFilter === "daily" ? "active" : ""}" data-eod-view="daily">Day</button>
+        <button class="sar-tab-btn ${_state.eodSectionFilter === "weekly" ? "active" : ""}" data-eod-view="weekly">Week</button>
+        <button class="sar-tab-btn ${_state.eodSectionFilter === "monthly" ? "active" : ""}" data-eod-view="monthly">Month</button>
+      </div>
+      <div class="sar-controls">
+        <button id="sarEodExportCsv" class="sar-btn">⬇ Export EOD CSV</button>
+        <button id="sarEodPrint" class="sar-btn sar-btn-primary">🖨 Print EOD</button>
+      </div>
+    </div>
+    ${cardsHtml}
+  `;
+}
+
 export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   injectStyles();
   const root =
@@ -1534,6 +1708,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   const tabs = [
     { id: "reports", label: "📊 Reports" },
+    { id: "eod-report", label: "📋 EOD Report" },
     { id: "calls", label: "📞 Calls", count: callsCount },
     { id: "leads", label: "👥 Leads", count: leadsCount },
     { id: "followups", label: "📅 Followups", count: fupCount },
@@ -1571,6 +1746,8 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       reportObj = computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
       bodyEl.innerHTML = renderReportsMarkup(reportObj);
       bindReportEvents(bodyEl, reportObj);
+    } else if (_state.unifiedTab === "eod-report") {
+      bodyEl.innerHTML = renderEodReportPanel();
     } else if (_state.unifiedTab === "calls") {
       bodyEl.innerHTML = renderUnifiedCallsPanel(false);
     } else if (_state.unifiedTab === "leads") {
@@ -1687,6 +1864,45 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
         _state.phoneTrackerChannel = el.getAttribute("data-pt-chan") || "calls";
         renderUnifiedBody();
       });
+    });
+    bodyEl.querySelectorAll("[data-eod-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        _state.eodSectionFilter = btn.getAttribute("data-eod-view") || "all";
+        renderUnifiedBody();
+      });
+    });
+    bodyEl.querySelectorAll(".eod-tenant-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        const hCode = row.getAttribute("data-eod-hosp") || "ALL";
+        _state.unifiedScope = hCode;
+        _state.reportScope = hCode;
+        _state.phoneTrackerDevice = "ALL";
+        _state.unifiedTab = "phone-tracker";
+        renderUnifiedAdminCenter(root);
+      });
+    });
+    bodyEl.querySelector("#sarEodExportCsv")?.addEventListener("click", () => {
+      const periods = ["daily", "weekly", "monthly"];
+      const lines = ["Period,Hospital,Name,Phones,Calls,Incoming,Outgoing,Missed,Recorded,Connected,WA_Recv,WA_Replied,WA_NoReply,SMS_Recv,SMS_Sent,Mail_Recv,Mail_NoReply,New_Leads,Followups_Taken"];
+      periods.forEach((p) => {
+        const d = computeEodPeriodData(p, _state.unifiedScope);
+        d.rows.forEach((r) => {
+          lines.push([p.toUpperCase(), r.code, r.name, r.connectedDevices, r.totalCalls, r.incoming, r.outgoing, r.missedCalls, r.recordedCalls, r.connectedCalls, r.waRecv, r.waReplied, r.waNoReply, r.smsRecv, r.smsSent, r.mailRecv, r.mailNoReply, r.newLeads, r.followupsTaken].map(csvCell).join(","));
+        });
+      });
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `santasa-eod-report-${_state.unifiedScope.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      notify("Exported EOD Report CSV (Day + Week + Month)", "success");
+    });
+    bodyEl.querySelector("#sarEodPrint")?.addEventListener("click", () => {
+      window.print();
     });
     return reportObj;
   };
