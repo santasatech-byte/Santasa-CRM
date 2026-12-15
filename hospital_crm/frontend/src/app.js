@@ -312,9 +312,9 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   // Determine which logo image and metadata to use
   const isSSM      = currentHospital === "SSM" || (hospitalName && hospitalName.includes("SSM"));
   const isEDC      = currentHospital === "EDC" || (hospitalName && hospitalName.includes("Expert Diagnostic"));
-  const isSantasa  = !isSSM; // Hassan, Mysore and EDC use Santasa group logo
+  const isSantasa  = !isSSM && !isEDC;
 
-  const logoSrc = isSSM ? "/ssm-logo.png" : "/santasa-logo.png";
+  const logoSrc = isSSM ? "/ssm-logo.png" : (isEDC ? "/expert-logo.png" : "/santasa-logo.png");
   const logoAlt = isSSM ? "SSM Hospital" : (isEDC ? "Expert Diagnostic Center" : "Santasa IVF");
 
   if (brandImg) { brandImg.src = logoSrc; brandImg.alt = logoAlt; }
