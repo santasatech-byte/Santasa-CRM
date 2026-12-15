@@ -43,7 +43,7 @@ class RecordingUploadWorker(
         val minEpochSec = (callDateMs / 1000L) - 5L
         val maxEpochSec = (callEndMs / 1000L) + 120L
 
-        val match = findMatchingRecording(minEpochSec, maxEpochSec)
+        val match = findMatchingRecording(minEpochSec, maxEpochSec, phone10)
         if (match == null) {
             return if (runAttemptCount < MAX_ATTEMPTS) {
                 SyncConfig.appendLog(applicationContext, "Recording not indexed yet for $phone10; retrying")
@@ -105,7 +105,7 @@ class RecordingUploadWorker(
         }
     }
 
-    private fun findMatchingRecording(minEpochSec: Long, maxEpochSec: Long): RecordingMatch? {
+    private fun findMatchingRecording(minEpochSec: Long, maxEpochSec: Long, phone10: String): RecordingMatch? {
         val projection = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DATE_ADDED,
@@ -120,8 +120,13 @@ class RecordingUploadWorker(
         @Suppress("DEPRECATION")
         projection.add(MediaStore.Audio.Media.DATA)
 
+        // ponytail: widen lookback by 30m so delayed MediaStore scans / batch queues still find the OEM file
         val selection = "${MediaStore.Audio.Media.DATE_MODIFIED} >= ? AND ${MediaStore.Audio.Media.SIZE} > 0"
-        val selectionArgs = arrayOf((minEpochSec - 60L).toString())
+        val selectionArgs = arrayOf((minEpochSec - 1800L).toString())
+
+        var phoneFallbackMatch: RecordingMatch? = null
+        val fallbackMinSec = minEpochSec - 300L
+        val fallbackMaxSec = maxEpochSec + 1800L
 
         applicationContext.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -145,29 +150,37 @@ class RecordingUploadWorker(
             val dataIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
 
             while (cursor.moveToNext()) {
-                val dateAdded = cursor.getLong(addedIdx)
-                val dateModified = cursor.getLong(modIdx)
-                val inWindow = (dateAdded in minEpochSec..maxEpochSec) ||
-                    (dateModified in minEpochSec..maxEpochSec)
-                if (!inWindow) continue
-
                 val relPath = if (relIdx >= 0) cursor.getString(relIdx).orEmpty() else ""
                 val dataPath = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
                 val combinedPath = "$relPath/$dataPath".replace('\\', '/').lowercase(Locale.US)
 
                 val matchesOemPath = OEM_PATH_MARKERS.any { marker -> combinedPath.contains(marker) }
-                if (matchesOemPath) {
-                    val id = cursor.getLong(idIdx)
-                    val sizeBytes = cursor.getLong(sizeIdx)
-                    val rawMime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
-                    val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                    val (mimeType, ext) = resolveAudioFormat(rawMime, displayName)
-                    val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-                    return RecordingMatch(uri, mimeType, ext, sizeBytes)
-                }
+                if (!matchesOemPath) continue
+
+                val dateAdded = cursor.getLong(addedIdx)
+                val dateModified = cursor.getLong(modIdx)
+                val inWindow = (dateAdded in minEpochSec..maxEpochSec) ||
+                    (dateModified in minEpochSec..maxEpochSec)
+
+                val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                val digitsInName = displayName.filter { it.isDigit() }
+                val matchesPhoneInName = phone10.length == 10 && digitsInName.contains(phone10) &&
+                    ((dateAdded in fallbackMinSec..fallbackMaxSec) || (dateModified in fallbackMinSec..fallbackMaxSec))
+
+                if (!inWindow && !matchesPhoneInName) continue
+
+                val id = cursor.getLong(idIdx)
+                val sizeBytes = cursor.getLong(sizeIdx)
+                val rawMime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                val (mimeType, ext) = resolveAudioFormat(rawMime, displayName)
+                val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                val candidate = RecordingMatch(uri, mimeType, ext, sizeBytes)
+
+                if (inWindow) return candidate
+                if (phoneFallbackMatch == null) phoneFallbackMatch = candidate
             }
         }
-        return null
+        return phoneFallbackMatch
     }
 
     private fun resolveAudioFormat(rawMime: String, displayName: String): Pair<String, String> {
@@ -191,7 +204,7 @@ class RecordingUploadWorker(
         const val KEY_CALL_DATE_MS = "call_date_ms"
         const val KEY_DURATION_SEC = "duration_sec"
 
-        private const val MAX_ATTEMPTS = 6
+        private const val MAX_ATTEMPTS = 12
 
         private val OEM_PATH_MARKERS = listOf(
             "recordings/call",
