@@ -63,6 +63,7 @@ const _state = {
     staff: [],
     deviceMessages: [],
     deviceHeartbeats: [],
+    auditLogs: [],
     loadedAt: null,
   },
   loading: false,
@@ -308,6 +309,7 @@ export function setAdminData(partial = {}) {
   if (Array.isArray(partial.staff)) _state.data.staff = partial.staff;
   if (Array.isArray(partial.deviceMessages)) _state.data.deviceMessages = partial.deviceMessages;
   if (Array.isArray(partial.deviceHeartbeats)) _state.data.deviceHeartbeats = partial.deviceHeartbeats;
+  if (Array.isArray(partial.auditLogs)) _state.data.auditLogs = partial.auditLogs;
   _state.data.loadedAt = new Date().toISOString();
 }
 
@@ -318,7 +320,7 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
 
   _state.loading = true;
   try {
-    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes, hbRes] = await Promise.allSettled([
+    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes, hbRes, auditRes] = await Promise.allSettled([
       supabase.from("leads").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
       supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(2000),
       supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)").order("scheduled_at", { ascending: false }).limit(1000),
@@ -326,6 +328,7 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
       supabase.from("profiles").select("*").order("full_name", { ascending: true }),
       supabase.from("device_messages").select("*").order("occurred_at", { ascending: false }).limit(1000),
       supabase.from("device_heartbeats").select("*").order("last_seen_at", { ascending: false }).limit(100),
+      supabase.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(300),
     ]);
 
     if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
@@ -350,6 +353,9 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
     }
     if (hbRes.status === "fulfilled" && !hbRes.value.error && Array.isArray(hbRes.value.data)) {
       _state.data.deviceHeartbeats = hbRes.value.data;
+    }
+    if (auditRes.status === "fulfilled" && !auditRes.value.error && Array.isArray(auditRes.value.data)) {
+      _state.data.auditLogs = auditRes.value.data;
     }
     _state.data.loadedAt = new Date().toISOString();
   } catch (err) {
@@ -1774,6 +1780,61 @@ function renderSlaBannerHtml() {
     </div>`;
 }
 
+let _realtimeChannel = null;
+let _realtimeTimer = null;
+
+function ensureAdminRealtime(root) {
+  if (_realtimeChannel || typeof supabase?.channel !== "function") return;
+  const triggerRefresh = () => {
+    if (_realtimeTimer) clearTimeout(_realtimeTimer);
+    _realtimeTimer = setTimeout(() => {
+      if (document.body.contains(root)) {
+        renderUnifiedAdminCenter(root, { force: true });
+      }
+    }, 2500);
+  };
+  _realtimeChannel = supabase
+    .channel("admin-live-sync")
+    .on("postgres_changes", { event: "*", schema: "public", table: "calls" }, triggerRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "device_messages" }, triggerRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "device_heartbeats" }, triggerRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "leads" }, triggerRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "followups" }, triggerRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "audit_logs" }, triggerRefresh)
+    .subscribe();
+}
+
+function renderAuditLogPanel() {
+  const logs = filterByScopeAndSearch(
+    _state.data.auditLogs,
+    (l) => `${l.table_name || ""} ${l.action || ""} ${l.actor_email || ""} ${l.summary || ""}`
+  );
+  const trs = logs.length
+    ? logs.slice(0, 200).map((l) => {
+        const meta = getHospitalMeta(l);
+        return `
+          <tr>
+            <td style="font-size:12px;white-space:nowrap;">${escapeHtml(formatDateTime(l.created_at))}</td>
+            <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+            <td><strong>${escapeHtml(l.action || "UPDATE")}</strong></td>
+            <td style="font-size:12px;">${escapeHtml(l.actor_email || "system")}</td>
+            <td style="font-size:12px;">${escapeHtml(l.summary || "—")}</td>
+          </tr>`;
+      }).join("")
+    : `<tr><td colspan="5" class="sar-attention-empty">No audit entries recorded yet.</td></tr>`;
+
+  return `
+    <div class="content-card">
+      <div class="section-heading-teal"><span class="teal-bar"></span><h2>Audit Trail (${logs.length})</h2></div>
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead><tr><th>Time</th><th>Branch</th><th>Action</th><th>Actor</th><th>Change Summary</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
 export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   injectStyles();
   const root =
@@ -1810,6 +1871,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     { id: "reminders", label: "🔔 Reminders", count: remCount },
     { id: "recordings", label: "🎙 Recordings", count: recCount },
     { id: "phone-tracker", label: "📱 Phone Tracker", count: phoneMsgCount },
+    { id: "audit-log", label: "🛡 Audit Log" },
   ];
 
   const tabsHtml = tabs
@@ -1825,6 +1887,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
         <div class="sar-controls">
           <input id="sarUnifiedSearch" type="text" class="hummatic-input" placeholder="Search name, phone, status..." value="${escapeHtml(_state.unifiedSearch)}" style="width:200px;" />
           <select id="sarUnifiedScope" class="hummatic-select" style="width:190px;">${hospOpts}</select>
+          <span class="badge-pill completed" title="Supabase Realtime auto-refresh active">🟢 Live</span>
           <button id="sarUnifiedRefresh" class="sar-btn">↻ Refresh</button>
         </div>
       </div>
@@ -1856,6 +1919,8 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       bodyEl.innerHTML = renderUnifiedCallsPanel(true);
     } else if (_state.unifiedTab === "phone-tracker") {
       bodyEl.innerHTML = renderPhoneTrackerPanel();
+    } else if (_state.unifiedTab === "audit-log") {
+      bodyEl.innerHTML = renderAuditLogPanel();
     }
 
     // Single-active-audio guard + error fallback across Admin panel
@@ -2040,6 +2105,8 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   root.querySelector("#sarUnifiedRefresh")?.addEventListener("click", () => {
     renderUnifiedAdminCenter(root, { force: true });
   });
+
+  ensureAdminRealtime(root);
 
   return reportObj;
 }
