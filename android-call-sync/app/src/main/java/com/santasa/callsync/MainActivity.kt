@@ -103,6 +103,10 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
 
+        findViewById<Button>(R.id.btnCheckUpdate).setOnClickListener {
+            AppUpdater.checkForUpdate(this, silentOnUpToDate = false)
+        }
+
         findViewById<Button>(R.id.btnStartService).setOnClickListener {
             startSyncService()
         }
@@ -120,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         renderAuthState()
+        AppUpdater.checkForUpdate(this, silentOnUpToDate = true)
     }
 
     override fun onStart() {

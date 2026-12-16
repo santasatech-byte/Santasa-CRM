@@ -40,9 +40,19 @@ jobs:
         working-directory: android-call-sync
         run: gradle assembleDebug --no-daemon --max-workers=2
 
-      - name: Rename APK to TechpGCallSync.apk
+      - name: Rename APK to TechpGCallSync.apk and generate version.json
         run: |
           cp android-call-sync/app/build/outputs/apk/debug/app-debug.apk TechpGCallSync.apk
+          VCODE=$(grep -E 'versionCode\s*=' android-call-sync/app/build.gradle.kts | sed -E 's/[^0-9]//g')
+          VNAME=$(grep -E 'versionName\s*=' android-call-sync/app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          cat > version.json <<EOF
+          {
+            "versionCode": ${VCODE},
+            "versionName": "${VNAME}",
+            "apkUrl": "https://github.com/santasatech-byte/Santasa-CRM/releases/download/latest/TechpGCallSync.apk"
+          }
+          EOF
+          cat version.json
           ls -lh TechpGCallSync.apk
 
       - name: Upload APK artifact
@@ -57,6 +67,8 @@ jobs:
           tag_name: latest
           name: TechpGCallSync (Latest)
           body: Automated debug APK build for Android 10-16 (`com.santasa.callsync`).
-          files: TechpGCallSync.apk
+          files: |
+            TechpGCallSync.apk
+            version.json
           draft: false
           prerelease: false
