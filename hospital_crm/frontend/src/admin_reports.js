@@ -1716,6 +1716,64 @@ function renderEodReportPanel() {
   `;
 }
 
+function computeSlaMetrics(scope = _state.unifiedScope) {
+  const nowMs = Date.now();
+  const inScope = (row) => scope === "ALL" || resolveHospitalCode(row) === scope;
+
+  const missedBreaches = (Array.isArray(_state.data?.calls) ? _state.data.calls : []).filter((c) => {
+    if (!inScope(c) || !isPendingMissedCall(c.status)) return false;
+    const t = new Date(c.started_at || c.created_at || 0).getTime();
+    return t > 0 && nowMs - t > 15 * 60_000;
+  }).length;
+
+  const msgs = (Array.isArray(_state.data?.deviceMessages) ? _state.data.deviceMessages : []).filter(inScope);
+  const msgBreaches = msgs.filter((m) => {
+    if (m.direction !== "incoming" || m.reply_status !== "no_reply") return false;
+    const t = new Date(m.occurred_at || m.created_at || 0).getTime();
+    return t > 0 && nowMs - t > 2 * 3600_000;
+  }).length;
+
+  const replyDurations = msgs
+    .filter((m) => m.direction === "incoming" && m.reply_status === "replied" && m.replied_at && m.occurred_at)
+    .map((m) => Math.max(0, (new Date(m.replied_at).getTime() - new Date(m.occurred_at).getTime()) / 60_000))
+    .filter((mins) => Number.isFinite(mins) && mins <= 7 * 24 * 60);
+
+  const avgReplyMins = replyDurations.length
+    ? Math.round(replyDurations.reduce((a, b) => a + b, 0) / replyDurations.length)
+    : null;
+
+  const offlinePhones = (Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : []).filter((hb) => {
+    if (!inScope(hb)) return false;
+    const t = hb.last_seen_at ? new Date(hb.last_seen_at).getTime() : 0;
+    return !t || nowMs - t > 30 * 60_000;
+  }).length;
+
+  return { missedBreaches, msgBreaches, avgReplyMins, offlinePhones };
+}
+
+function renderSlaBannerHtml() {
+  const sla = computeSlaMetrics(_state.unifiedScope);
+  const hasAlert = sla.missedBreaches > 0 || sla.msgBreaches > 0 || sla.offlinePhones > 0;
+  return `
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:${hasAlert ? "#fff7ed" : "#f0fdf4"};border:1px solid ${hasAlert ? "#fed7aa" : "#bbf7d0"};border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:12px;">
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+        <strong>${hasAlert ? "⚠ SLA Monitor" : "✅ SLA Healthy"}</strong>
+        <button class="sar-btn sar-btn-sm" data-sla-jump="reminders" style="border-color:${sla.missedBreaches > 0 ? "#ef4444" : "#cbd5e1"};color:${sla.missedBreaches > 0 ? "#b91c1c" : "#334155"};">
+          📞 Missed &gt;15m: <strong>${sla.missedBreaches}</strong>
+        </button>
+        <button class="sar-btn sar-btn-sm" data-sla-jump="whatsapp" style="border-color:${sla.msgBreaches > 0 ? "#f59e0b" : "#cbd5e1"};color:${sla.msgBreaches > 0 ? "#b45309" : "#334155"};">
+          💬 No Reply &gt;2h: <strong>${sla.msgBreaches}</strong>
+        </button>
+        <button class="sar-btn sar-btn-sm" data-sla-jump="phone-tracker" style="border-color:${sla.offlinePhones > 0 ? "#ef4444" : "#cbd5e1"};color:${sla.offlinePhones > 0 ? "#b91c1c" : "#334155"};">
+          📱 Offline Phones: <strong>${sla.offlinePhones}</strong>
+        </button>
+      </div>
+      <div style="color:#475569;font-weight:600;">
+        ⏱ Avg Msg Reply Time: <strong>${sla.avgReplyMins !== null ? `${sla.avgReplyMins}m` : "—"}</strong>
+      </div>
+    </div>`;
+}
+
 export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   injectStyles();
   const root =
@@ -1770,6 +1828,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
           <button id="sarUnifiedRefresh" class="sar-btn">↻ Refresh</button>
         </div>
       </div>
+      <div id="sarSlaBanner">${renderSlaBannerHtml()}</div>
       <div id="sarUnifiedPanelBody"></div>
     </div>
   `;
@@ -1950,6 +2009,19 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   root.querySelectorAll("[data-sar-utab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       _state.unifiedTab = btn.getAttribute("data-sar-utab") || "reports";
+      renderUnifiedAdminCenter(root);
+    });
+  });
+
+  root.querySelectorAll("[data-sla-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-sla-jump");
+      if (target === "whatsapp") {
+        _state.unifiedTab = "phone-tracker";
+        _state.phoneTrackerChannel = "whatsapp";
+      } else {
+        _state.unifiedTab = target || "reports";
+      }
       renderUnifiedAdminCenter(root);
     });
   });
