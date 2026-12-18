@@ -39,11 +39,13 @@ object SyncConfig {
     private const val KEY_LAST_CALL_DATE = "last_synced_call_date"
     private const val KEY_SYNCED_CALL_KEYS = "synced_call_keys"
     private const val KEY_SYNCED_MSG_KEYS = "synced_msg_keys"
+    private const val KEY_CLAIMED_MEDIA_IDS = "claimed_media_ids"
     private const val KEY_FALLBACK_DEVICE_ID = "fallback_device_id"
     private const val KEY_LOGS = "recent_logs"
     private const val MAX_LOG_LINES = 40
     private const val MAX_SYNCED_KEYS = 200
     private const val MAX_MSG_KEYS = 400
+    private const val MAX_CLAIMED_MEDIA = 400
 
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -196,6 +198,30 @@ object SyncConfig {
     @Synchronized
     fun markMessageSynced(context: Context, key: String) =
         markKeySynced(context, KEY_SYNCED_MSG_KEYS, key, MAX_MSG_KEYS)
+
+    @Synchronized
+    fun isMediaClaimedByOther(context: Context, mediaId: Long, callId: String): Boolean {
+        val raw = prefs(context).getString(KEY_CLAIMED_MEDIA_IDS, null) ?: return false
+        val prefix = "$mediaId:"
+        return try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val entry = arr.optString(i)
+                if (entry.startsWith(prefix)) {
+                    return entry.substringAfter(':') != callId
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    fun markMediaClaimed(context: Context, mediaId: Long, callId: String) {
+        if (mediaId <= 0L || callId.isBlank()) return
+        markKeySynced(context, KEY_CLAIMED_MEDIA_IDS, "$mediaId:$callId", MAX_CLAIMED_MEDIA)
+    }
 
     private fun isKeySynced(context: Context, prefsKey: String, key: String): Boolean {
         val raw = prefs(context).getString(prefsKey, null) ?: return false
