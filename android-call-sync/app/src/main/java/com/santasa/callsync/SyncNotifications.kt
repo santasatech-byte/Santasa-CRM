@@ -21,55 +21,19 @@ object SyncNotifications {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val serviceChannel = NotificationChannel(
             CHANNEL_ID_SERVICE,
-            "TechpGCallSync",
-            NotificationManager.IMPORTANCE_LOW
+            "TechpG Background Sync",
+            NotificationManager.IMPORTANCE_MIN
         ).apply {
-            description = "Monitors call completion and syncs to TechpG CRM"
-        }
-        val alertChannel = NotificationChannel(
-            CHANNEL_ID_ALERTS,
-            "Call Sync Resume Alerts",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Prompts to tap and resume instant call sync after reboot or Android time limit"
+            description = "Silent background sync service"
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
         }
         nm.createNotificationChannel(serviceChannel)
-        nm.createNotificationChannel(alertChannel)
     }
 
     fun postTapToResumeNotification(context: Context, reason: String) {
-        ensureChannels(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID_RESUME,
-            launchIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_ALERTS)
-            .setSmallIcon(R.drawable.ic_call_sync)
-            .setContentTitle("Tap to resume TechpGCallSync")
-            .setContentText("$reason • 15-min background sweep is active")
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        try {
-            nm.notify(NOTIFICATION_ID_RESUME, notification)
-        } catch (_: SecurityException) {
-            // Permission revoked concurrently
-        }
+        // Silent: do not show popup notifications to executives; WorkManager + NotificationListener handle background sync
     }
 
     fun cancelResumeNotification(context: Context) {

@@ -25,6 +25,17 @@ class CallLogSweepWorker(
         CallSyncManager.syncPendingCalls(applicationContext)
         DeviceMessageSyncManager.syncRecentSms(applicationContext)
         DeviceMessageSyncManager.sendHeartbeat(applicationContext)
+        try {
+            if (androidx.core.app.NotificationManagerCompat
+                    .getEnabledListenerPackages(applicationContext)
+                    .contains(applicationContext.packageName)
+            ) {
+                android.service.notification.NotificationListenerService.requestRebind(
+                    android.content.ComponentName(applicationContext, DeviceNotificationListener::class.java)
+                )
+            }
+        } catch (_: Exception) {
+        }
         return Result.success()
     }
 

@@ -9,6 +9,19 @@ class DeviceNotificationListener : NotificationListenerService() {
 
     private val executor = Executors.newSingleThreadExecutor()
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        val appContext = applicationContext
+        if (SyncConfig.isLoggedIn(appContext) && SyncConfig.isAutoSyncEnabled(appContext)) {
+            CallLogSweepWorker.schedulePeriodicSweep(appContext)
+            CallLogSweepWorker.enqueueImmediateSweep(appContext)
+            executor.execute {
+                DeviceMessageSyncManager.syncRecentSms(appContext)
+                DeviceMessageSyncManager.sendHeartbeat(appContext)
+            }
+        }
+    }
+
     override fun onDestroy() {
         executor.shutdownNow()
         super.onDestroy()
