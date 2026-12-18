@@ -317,11 +317,31 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   const logoSrc = isSSM ? "/ssm-logo.png" : (isEDC ? "/expert-logo.png" : "/santasa-logo.png");
   const logoAlt = isSSM ? "SSM Hospital" : (isEDC ? "Expert Diagnostic Center" : "Santasa IVF");
 
-  if (brandImg) { brandImg.src = logoSrc; brandImg.alt = logoAlt; }
+  const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+
+  if (brandImg) {
+    if (isAdmin) {
+      brandImg.style.display = "none";
+      let adminBadge = document.getElementById("brandAdminBadge");
+      if (!adminBadge && brandImg.parentElement) {
+        adminBadge = document.createElement("span");
+        adminBadge.id = "brandAdminBadge";
+        adminBadge.textContent = "🛡 Admin Portal";
+        adminBadge.style.cssText = "font-weight:800;font-size:16px;color:#0f766e;letter-spacing:-0.02em;white-space:nowrap;";
+        brandImg.parentElement.appendChild(adminBadge);
+      }
+      if (adminBadge) adminBadge.style.display = "inline-flex";
+    } else {
+      brandImg.style.display = "";
+      brandImg.src = logoSrc;
+      brandImg.alt = logoAlt;
+      const adminBadge = document.getElementById("brandAdminBadge");
+      if (adminBadge) adminBadge.style.display = "none";
+    }
+  }
   if (loginImg) { loginImg.src = logoSrc; loginImg.alt = logoAlt; }
 
   // Toggle Admin navigation item, user dropdown admin link, and tenant switcher based on role
-  const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
   if (profileRole) {
     profileRole.textContent = isAdmin ? "Super Admin" : "Executive";
   }
@@ -358,11 +378,11 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   }
 
   if (currentUser?.role === "SUPER_ADMIN") {
-    const hospLabel = HOSPITAL_DIRECTORY[currentHospital]?.name || "Multi-Hospital Network";
+    const hospLabel = "All 4 Hospitals";
     if (welcomeTitle)       welcomeTitle.textContent = `Welcome ${executiveName || "Super Administrator"} (${hospLabel})`;
     if (profileName)        profileName.textContent  = executiveName || "Super Administrator";
     if (currentHospDisplay) currentHospDisplay.textContent = hospLabel;
-    document.title = `Santasa & SSM Hospital CRM — Super Admin (${hospLabel})`;
+    document.title = "Hospital CRM — Super Admin Portal";
     return;
   }
 
@@ -410,14 +430,14 @@ function getInitialTab() {
   if (hash.includes("lead")) return "leads";
   if (hash.includes("call")) return "calls";
   if (hash.includes("review")) return "reviews";
-  if (hash.includes("dashboard") || hash.includes("home")) return "dashboard";
-
   const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (hash.includes("dashboard") || hash.includes("home")) return isAdmin ? "admin" : "dashboard";
 
   // Fallback to persisted tab from localStorage
   const saved = localStorage.getItem("santasa_active_tab");
   if (saved && ["dashboard", "leads", "calls", "reviews", "reminders", "createLead", "admin"].includes(saved)) {
     if (saved === "admin" && !isAdmin) return "dashboard";
+    if (saved === "dashboard" && isAdmin) return "admin";
     return saved;
   }
 
