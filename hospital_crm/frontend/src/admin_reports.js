@@ -1200,24 +1200,41 @@ function renderUnifiedRemindersPanel() {
     </div>`;
 }
 
+function extractDeskLabel(row) {
+  if (!row) return "";
+  const direct = String(row.desk_label || row.provider_metadata?.desk_label || "").trim();
+  if (direct) return direct;
+  const notes = String(row.provider_metadata?.notes || row.notes || "").trim();
+  const m = notes.match(/^Desk:\s*(.+)$/i);
+  return m ? m[1].trim() : "";
+}
+
 function getPhoneKey(row) {
   if (!row) return null;
   const hCode = resolveHospitalCode(row);
-  const devId = String(row.device_id || "").trim();
-  const desk = String(row.desk_label || "").trim();
+  const devId = String(row.device_id || row.provider_metadata?.device_id || "").trim();
+  const desk = extractDeskLabel(row);
   if (!devId && !desk) return null;
-  return `${hCode}::${devId || `desk:${desk}`}`;
+  return `${hCode}::${devId || `desk:${desk.toLowerCase()}`}`;
 }
 
 function collectDistinctPhones(calls = [], messages = [], scope = "ALL") {
   const map = new Map();
+  const deskToKey = new Map();
   const ingest = (row) => {
     const hCode = resolveHospitalCode(row);
     if (scope !== "ALL" && hCode !== scope) return;
-    const key = getPhoneKey(row);
-    if (!key) return;
-    const devId = String(row.device_id || "").trim();
-    const desk = String(row.desk_label || "").trim();
+    const devId = String(row.device_id || row.provider_metadata?.device_id || "").trim();
+    const desk = extractDeskLabel(row);
+    if (!devId && !desk) return;
+    const deskKey = desk ? `${hCode}::desk:${desk.toLowerCase()}` : null;
+    let key = devId ? `${hCode}::${devId}` : deskKey;
+    if (!devId && deskKey && deskToKey.has(deskKey)) {
+      key = deskToKey.get(deskKey);
+    }
+    if (devId && deskKey && !deskToKey.has(deskKey)) {
+      deskToKey.set(deskKey, key);
+    }
     const email = String(row.executive_email || "").trim();
     const existing = map.get(key);
     if (!existing) {
@@ -1256,8 +1273,17 @@ function renderPhoneTrackerPanel() {
     _state.phoneTrackerDevice = "ALL";
   }
 
+  const selectedPhone = phones.find((p) => p.key === _state.phoneTrackerDevice) || null;
   const matchesDevice = (row) => {
-    if (_state.phoneTrackerDevice === "ALL") return true;
+    if (_state.phoneTrackerDevice === "ALL" || !selectedPhone) return true;
+    const hCode = resolveHospitalCode(row);
+    if (hCode !== selectedPhone.hospitalCode) return false;
+    const devId = String(row.device_id || row.provider_metadata?.device_id || "").trim();
+    if (devId && selectedPhone.deviceId) return devId === selectedPhone.deviceId;
+    const desk = extractDeskLabel(row);
+    if (desk && selectedPhone.deskLabel) {
+      return desk.toLowerCase() === selectedPhone.deskLabel.toLowerCase();
+    }
     return getPhoneKey(row) === _state.phoneTrackerDevice;
   };
 
@@ -1782,17 +1808,25 @@ function renderSlaBannerHtml() {
 
 let _realtimeChannel = null;
 let _realtimeTimer = null;
+let _realtimePollTimer = null;
 
 function ensureAdminRealtime(root) {
-  if (_realtimeChannel || typeof supabase?.channel !== "function") return;
   const triggerRefresh = () => {
     if (_realtimeTimer) clearTimeout(_realtimeTimer);
     _realtimeTimer = setTimeout(() => {
       if (document.body.contains(root)) {
         renderUnifiedAdminCenter(root, { force: true });
       }
-    }, 2500);
+    }, 1500);
   };
+  if (!_realtimePollTimer) {
+    _realtimePollTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && document.body.contains(root)) {
+        renderUnifiedAdminCenter(root, { force: true });
+      }
+    }, 30000);
+  }
+  if (_realtimeChannel || typeof supabase?.channel !== "function") return;
   _realtimeChannel = supabase
     .channel("admin-live-sync")
     .on("postgres_changes", { event: "*", schema: "public", table: "calls" }, triggerRefresh)
@@ -1800,6 +1834,7 @@ function ensureAdminRealtime(root) {
     .on("postgres_changes", { event: "*", schema: "public", table: "device_heartbeats" }, triggerRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "leads" }, triggerRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "followups" }, triggerRefresh)
+    .on("postgres_changes", { event: "*", schema: "public", table: "reminders" }, triggerRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "audit_logs" }, triggerRefresh)
     .subscribe();
 }
