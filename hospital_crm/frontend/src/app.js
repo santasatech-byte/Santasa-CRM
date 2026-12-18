@@ -1092,8 +1092,9 @@ function handleHashRouting() {
     return;
   }
 
+  const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
   if (hash === "#dashboard" || hash === "#home" || hash === "#/dashboard") {
-    switchTab("dashboard");
+    switchTab(isAdmin ? "admin" : "dashboard");
   } else if (hash === "#leads" || hash === "#/leads") {
     switchTab("leads");
   } else if (hash === "#call-notifications" || hash === "#calls" || hash === "#/calls") {
@@ -1110,7 +1111,8 @@ function handleHashRouting() {
 window.addEventListener("popstate", () => {
   const hash = window.location.hash || "";
   if (!hash || hash === "#" || hash === "#/") {
-    switchTab("dashboard");
+    const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+    switchTab(isAdmin ? "admin" : "dashboard");
   } else {
     handleHashRouting();
   }
