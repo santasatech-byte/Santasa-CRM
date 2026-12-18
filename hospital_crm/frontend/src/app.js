@@ -1083,7 +1083,7 @@ function handleHashRouting() {
   const match = hash.match(/^#\/client\/updateClientLead\/(.+)$/);
   if (match) {
     const leadId = decodeURIComponent(match[1]);
-    if (authToken && currentUser) {
+    if (currentUser) {
       openUpdateClientLead(leadId);
     } else {
       // Store pending route, resolve after login
@@ -3518,9 +3518,11 @@ function renderNotificationItems() {
       } else if (action === "whatsapp") {
         saveReadNotifId(notifId);
         if (phone) {
-          const cleanPhone = phone.replace(/[^0-9]/g, "");
-          const msg = encodeURIComponent(`Hello ${name}, greetings from ${currentHospital} Hospital. Regarding your IVF consultation & scheduled follow-up.`);
-          window.open(`https://wa.me/${cleanPhone}?text=${msg}`, "_blank");
+          const digits = phone.replace(/[^0-9]/g, "");
+          const core10 = digits.length >= 10 ? digits.slice(-10) : digits;
+          const waNum = core10.length === 10 ? `91${core10}` : digits;
+          const msg = encodeURIComponent(`Hello ${name}, greetings from ${currentHospital} Hospital. Regarding your consultation & scheduled follow-up.`);
+          window.open(`https://wa.me/${waNum}?text=${msg}`, "_blank", "noopener,noreferrer");
         }
       } else if (action === "markRead" || action === "markDone") {
         saveReadNotifId(notifId);
@@ -3976,7 +3978,8 @@ function openWhatsAppReminderModal(lead, initialType = "update") {
   const typeEl = document.getElementById("waTemplateType");
   const previewEl = document.getElementById("waMessagePreview");
 
-  const phone = targetLead.primary_phone || targetLead.normalized_phone || "";
+  const formPhone = document.getElementById("updatePrimaryPhone")?.value?.trim();
+  const phone = targetLead.primary_phone || targetLead.normalized_phone || targetLead.phone_number || formPhone || "";
 
   if (nameEl) nameEl.value = targetLead.patient_name || "Patient";
   if (phoneEl) phoneEl.value = phone;
@@ -3992,8 +3995,9 @@ function openWhatsAppWithPatient(phone, message, leadId, patientName) {
     showToast("No contact number available for this patient.", "error");
     return;
   }
-  const clean = phone.replace(/\D/g, "");
-  const number = clean.length === 10 ? `91${clean}` : clean;
+  const clean = String(phone).replace(/\D/g, "");
+  const core10 = clean.length >= 10 ? clean.slice(-10) : clean;
+  const number = core10.length === 10 ? `91${core10}` : clean;
   const encodedText = encodeURIComponent(message || "");
   const waUrl = `https://wa.me/${number}?text=${encodedText}`;
 
