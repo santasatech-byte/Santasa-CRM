@@ -36,13 +36,21 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         working-directory: android-call-sync
-        run: gradle assembleDebug --no-daemon --max-workers=2
+        env:
+          TECHPG_KEYSTORE_B64: ${{ secrets.TECHPG_KEYSTORE_B64 }}
+          TECHPG_KEYSTORE_PASS: ${{ secrets.TECHPG_KEYSTORE_PASS }}
+          TECHPG_KEY_ALIAS: ${{ secrets.TECHPG_KEY_ALIAS }}
+          TECHPG_KEY_PASS: ${{ secrets.TECHPG_KEY_PASS }}
+        run: |
+          echo "$TECHPG_KEYSTORE_B64" | base64 -d > app/release.p12
+          gradle assembleRelease --no-daemon --max-workers=2
+          rm -f app/release.p12
 
       - name: Rename APK to TechpGCallSync.apk and generate version.json
         run: |
-          cp android-call-sync/app/build/outputs/apk/debug/app-debug.apk TechpGCallSync.apk
+          cp android-call-sync/app/build/outputs/apk/release/app-release.apk TechpGCallSync.apk
           VCODE=$(grep -E 'versionCode\s*=' android-call-sync/app/build.gradle.kts | sed -E 's/[^0-9]//g')
           VNAME=$(grep -E 'versionName\s*=' android-call-sync/app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           cat > version.json <<EOF

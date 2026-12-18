@@ -11,13 +11,31 @@ android {
         applicationId = "com.santasa.callsync"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 7
+        versionName = "1.5.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("TECHPG_KEYSTORE_PATH") ?: "release.p12"
+            val ksFile = file(ksPath)
+            if (ksFile.exists()) {
+                storeFile = ksFile
+                storeType = "PKCS12"
+                storePassword = System.getenv("TECHPG_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("TECHPG_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("TECHPG_KEY_PASS") ?: ""
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
