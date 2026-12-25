@@ -528,6 +528,8 @@ function switchTab(targetTab) {
     if (views.admin) views.admin.classList.remove("hidden");
     const link = document.getElementById("navAdmin");
     if (link) link.classList.add("active");
+    const banner = document.getElementById("persistentMissedCallBanner");
+    if (banner) banner.style.display = "none";
     loadAdminDashboardData();
   }
 }
@@ -2126,11 +2128,17 @@ async function loginUser(email, password) {
       handleHashRouting();
     } else {
       const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
-      const target = isAdmin ? "admin" : getInitialTab();
-      if (target === "updateLead") {
-        handleHashRouting();
+      if (isAdmin) {
+        try { localStorage.setItem("santasa_active_tab", "admin"); } catch (_) {}
+        window.location.hash = "#/admin";
+        switchTab("admin");
       } else {
-        switchTab(target);
+        const target = getInitialTab();
+        if (target === "updateLead") {
+          handleHashRouting();
+        } else {
+          switchTab(target);
+        }
       }
     }
 

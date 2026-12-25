@@ -43,7 +43,7 @@ class RecordingUploadWorker(
         val callEndMs = callDateMs + (durationSec * 1000L)
         val callEndEpochSec = callEndMs / 1000L
         val minEpochSec = (callDateMs / 1000L) - 5L
-        val maxEpochSec = callEndEpochSec + 25L
+        val maxEpochSec = callEndEpochSec + 40L
 
         val match = findMatchingRecording(minEpochSec, maxEpochSec, callEndEpochSec, durationSec, phone10, callId)
         if (match == null) {
@@ -56,16 +56,28 @@ class RecordingUploadWorker(
             }
         }
 
+        // Wait briefly and verify file size is stable so we never upload a partially-flushed OEM recording
+        val initialSize = queryCurrentSize(match.uri)
+        try { Thread.sleep(1500L) } catch (_: InterruptedException) {}
+        val stableSize = queryCurrentSize(match.uri)
+        if (stableSize <= 0L || (initialSize > 0L && stableSize != initialSize)) {
+            if (runAttemptCount < MAX_ATTEMPTS) {
+                SyncConfig.appendLog(applicationContext, "Recording still finalizing for $phone10; retrying")
+                return Result.retry()
+            }
+        }
+
         val epochSec = callDateMs / 1000L
         val objectPath = "$hospitalCode/${phone10}_${epochSec}_cid-$callId.${match.extension}"
         val uploadUrl = "${SyncConfig.STORAGE_UPLOAD_BASE}/$objectPath"
         val mediaType = match.mimeType.toMediaType()
+        val finalContentLen = if (stableSize > 0L) stableSize else match.sizeBytes
 
         val streamingBody = object : RequestBody() {
             override fun contentType(): MediaType = mediaType
 
             override fun contentLength(): Long =
-                if (match.sizeBytes > 0L) match.sizeBytes else -1L
+                if (finalContentLen > 0L) finalContentLen else -1L
 
             override fun writeTo(sink: BufferedSink) {
                 val input = applicationContext.contentResolver.openInputStream(match.uri)
@@ -232,6 +244,16 @@ class RecordingUploadWorker(
                 .thenBy { it.durationDiffSec }
                 .thenBy { it.timeDiffSec }
         )?.match
+    }
+
+    private fun queryCurrentSize(uri: Uri): Long {
+        return try {
+            applicationContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.length
+            } ?: -1L
+        } catch (_: Exception) {
+            -1L
+        }
     }
 
     private fun resolveAudioFormat(rawMime: String, displayName: String): Pair<String, String> {

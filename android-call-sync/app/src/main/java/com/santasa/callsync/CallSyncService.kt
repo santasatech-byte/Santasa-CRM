@@ -18,10 +18,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class CallSyncService : Service() {
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadScheduledExecutor()
+    private var heartbeatFuture: ScheduledFuture<*>? = null
 
     private lateinit var telephonyManager: TelephonyManager
     private var modernCallback: TelephonyCallback? = null
@@ -61,6 +64,11 @@ class CallSyncService : Service() {
             this,
             "Service started (${SyncConfig.getHospitalCode(this)} / ${SyncConfig.getDeskLabel(this)})"
         )
+        if (heartbeatFuture == null || heartbeatFuture?.isCancelled == true) {
+            heartbeatFuture = executor.scheduleAtFixedRate({
+                DeviceMessageSyncManager.sendHeartbeat(this)
+            }, 10L, 10L, TimeUnit.MINUTES)
+        }
         executor.execute {
             DeviceMessageSyncManager.syncRecentSms(this)
             DeviceMessageSyncManager.sendHeartbeat(this)
@@ -87,6 +95,7 @@ class CallSyncService : Service() {
     }
 
     override fun onDestroy() {
+        heartbeatFuture?.cancel(true)
         unregisterCallStateListener()
         SyncConfig.setServiceRunning(this, false)
         SyncConfig.appendLog(this, "Service stopped")

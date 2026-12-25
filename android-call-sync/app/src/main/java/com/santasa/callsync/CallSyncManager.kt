@@ -134,6 +134,7 @@ object CallSyncManager {
     private fun syncSingleCall(context: Context, record: CallRecord, dedupKey: String) {
         val hospitalCode = SyncConfig.getHospitalCode(context)
         val deskLabel = SyncConfig.getDeskLabel(context)
+        val deviceId = SyncConfig.getDeviceId(context)
         val direction = if (record.callType == CallLog.Calls.OUTGOING_TYPE) "outbound" else "inbound"
         val status = if (record.durationSec > 0) "Completed" else "Missed"
 
@@ -145,6 +146,8 @@ object CallSyncManager {
             put("p_notes", "Desk: $deskLabel")
             put("p_call_id", JSONObject.NULL)
             put("p_status", status)
+            put("p_device_id", deviceId)
+            put("p_desk_label", deskLabel)
         }
 
         val request = Request.Builder()
@@ -223,6 +226,7 @@ object CallSyncManager {
         )
 
         val request = OneTimeWorkRequestBuilder<RecordingUploadWorker>()
+            .setInitialDelay(4, TimeUnit.SECONDS)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)

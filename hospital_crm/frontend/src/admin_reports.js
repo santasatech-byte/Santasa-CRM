@@ -66,6 +66,13 @@ const _state = {
     auditLogs: [],
     loadedAt: null,
   },
+  counts: {
+    leads: null,
+    calls: null,
+    followups: null,
+    reminders: null,
+    deviceMessages: null,
+  },
   loading: false,
   reportPeriod: "daily", // daily | weekly | monthly
   reportScope: "ALL", // ALL | SSM | SHH | SMH | EDC
@@ -321,33 +328,38 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
   _state.loading = true;
   try {
     const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes, hbRes, auditRes] = await Promise.allSettled([
-      supabase.from("leads").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
-      supabase.from("calls").select("*").order("started_at", { ascending: false }).limit(2000),
-      supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)").order("scheduled_at", { ascending: false }).limit(1000),
-      supabase.from("reminders").select("*").order("created_at", { ascending: false }).limit(1000),
+      supabase.from("leads").select("*", { count: "exact" }).order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
+      supabase.from("calls").select("*", { count: "exact" }).order("started_at", { ascending: false }).limit(2000),
+      supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)", { count: "exact" }).order("scheduled_at", { ascending: false }).limit(1000),
+      supabase.from("reminders").select("*", { count: "exact" }).order("created_at", { ascending: false }).limit(1000),
       supabase.from("profiles").select("*").order("full_name", { ascending: true }),
-      supabase.from("device_messages").select("*").order("occurred_at", { ascending: false }).limit(1000),
+      supabase.from("device_messages").select("*", { count: "exact" }).order("occurred_at", { ascending: false }).limit(1000),
       supabase.from("device_heartbeats").select("*").order("last_seen_at", { ascending: false }).limit(100),
       supabase.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(300),
     ]);
 
     if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
       _state.data.leads = leadsRes.value.data;
+      if (typeof leadsRes.value.count === "number") _state.counts.leads = leadsRes.value.count;
     }
     if (callsRes.status === "fulfilled" && !callsRes.value.error && Array.isArray(callsRes.value.data)) {
       _state.data.calls = callsRes.value.data;
+      if (typeof callsRes.value.count === "number") _state.counts.calls = callsRes.value.count;
     }
     if (followupsRes.status === "fulfilled" && !followupsRes.value.error && Array.isArray(followupsRes.value.data)) {
       _state.data.followups = followupsRes.value.data;
+      if (typeof followupsRes.value.count === "number") _state.counts.followups = followupsRes.value.count;
     }
     if (remindersRes.status === "fulfilled" && !remindersRes.value.error && Array.isArray(remindersRes.value.data)) {
       _state.data.reminders = remindersRes.value.data;
+      if (typeof remindersRes.value.count === "number") _state.counts.reminders = remindersRes.value.count;
     }
     if (staffRes.status === "fulfilled" && !staffRes.value.error && Array.isArray(staffRes.value.data)) {
       _state.data.staff = staffRes.value.data;
     }
     if (msgRes.status === "fulfilled" && !msgRes.value.error && Array.isArray(msgRes.value.data)) {
       _state.data.deviceMessages = msgRes.value.data;
+      if (typeof msgRes.value.count === "number") _state.counts.deviceMessages = msgRes.value.count;
     } else if (msgRes.status === "fulfilled" && msgRes.value.error) {
       console.warn("device_messages query skipped:", msgRes.value.error.message);
     }
@@ -1533,7 +1545,7 @@ function renderPhoneTrackerPanel() {
         ${hbs.map((hb) => {
           const seenMs = hb.last_seen_at ? new Date(hb.last_seen_at).getTime() : 0;
           const minsAgo = seenMs ? Math.max(0, Math.round((Date.now() - seenMs) / 60000)) : 9999;
-          const online = minsAgo <= 30;
+          const online = minsAgo <= 45;
           const meta = getHospitalMeta(hb);
           return `
             <div style="background:#fff;border:1px solid ${online ? "#bbf7d0" : "#fecaca"};border-left:4px solid ${online ? "#16a34a" : "#dc2626"};border-radius:10px;padding:10px 12px;font-size:12px;">
@@ -1777,7 +1789,7 @@ function computeSlaMetrics(scope = _state.unifiedScope) {
   const offlinePhones = (Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : []).filter((hb) => {
     if (!inScope(hb)) return false;
     const t = hb.last_seen_at ? new Date(hb.last_seen_at).getTime() : 0;
-    return !t || nowMs - t > 30 * 60_000;
+    return !t || nowMs - t > 45 * 60_000;
   }).length;
 
   return { missedBreaches, msgBreaches, avgReplyMins, offlinePhones };
@@ -1809,20 +1821,43 @@ function renderSlaBannerHtml() {
 let _realtimeChannel = null;
 let _realtimeTimer = null;
 let _realtimePollTimer = null;
+let _pendingRealtimeRefresh = false;
+
+function isAdminAudioPlaying() {
+  return Array.from(document.querySelectorAll("audio")).some((a) => !a.paused && !a.ended);
+}
 
 function ensureAdminRealtime(root) {
+  const flushOrDeferRefresh = () => {
+    if (!document.body.contains(root)) return;
+    if (isAdminAudioPlaying()) {
+      _pendingRealtimeRefresh = true;
+      return;
+    }
+    _pendingRealtimeRefresh = false;
+    renderUnifiedAdminCenter(root, { force: true });
+  };
+
   const triggerRefresh = () => {
     if (_realtimeTimer) clearTimeout(_realtimeTimer);
-    _realtimeTimer = setTimeout(() => {
-      if (document.body.contains(root)) {
-        renderUnifiedAdminCenter(root, { force: true });
-      }
-    }, 1500);
+    _realtimeTimer = setTimeout(flushOrDeferRefresh, 1500);
   };
+
+  if (!root.dataset.audioRefreshBound) {
+    root.dataset.audioRefreshBound = "1";
+    const onAudioStop = () => {
+      if (_pendingRealtimeRefresh && !isAdminAudioPlaying()) {
+        triggerRefresh();
+      }
+    };
+    root.addEventListener("pause", onAudioStop, true);
+    root.addEventListener("ended", onAudioStop, true);
+  }
+
   if (!_realtimePollTimer) {
     _realtimePollTimer = setInterval(() => {
       if (document.visibilityState === "visible" && document.body.contains(root)) {
-        renderUnifiedAdminCenter(root, { force: true });
+        flushOrDeferRefresh();
       }
     }, 30000);
   }
@@ -1883,12 +1918,23 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   await fetchAdminControlCenterData({ force: Boolean(options.force) });
 
-  const callsCount = filterByScopeAndSearch(_state.data.calls, () => "").length;
-  const leadsCount = filterByScopeAndSearch(_state.data.leads, () => "").length;
-  const fupCount = filterByScopeAndSearch(_state.data.followups, () => "").length;
-  const remCount = filterByScopeAndSearch(_state.data.reminders, () => "").length;
+  const useExactAll = _state.unifiedScope === "ALL" && !_state.unifiedSearch.trim();
+  const callsCount = useExactAll && typeof _state.counts.calls === "number"
+    ? _state.counts.calls
+    : filterByScopeAndSearch(_state.data.calls, () => "").length;
+  const leadsCount = useExactAll && typeof _state.counts.leads === "number"
+    ? _state.counts.leads
+    : filterByScopeAndSearch(_state.data.leads, () => "").length;
+  const fupCount = useExactAll && typeof _state.counts.followups === "number"
+    ? _state.counts.followups
+    : filterByScopeAndSearch(_state.data.followups, () => "").length;
+  const remCount = useExactAll && typeof _state.counts.reminders === "number"
+    ? _state.counts.reminders
+    : filterByScopeAndSearch(_state.data.reminders, () => "").length;
   const recCount = filterByScopeAndSearch(_state.data.calls.filter((c) => Boolean(c.recording_url)), () => "").length;
-  const phoneMsgCount = filterByScopeAndSearch(_state.data.deviceMessages, () => "").length;
+  const phoneMsgCount = useExactAll && typeof _state.counts.deviceMessages === "number"
+    ? _state.counts.deviceMessages
+    : filterByScopeAndSearch(_state.data.deviceMessages, () => "").length;
 
   const hospOpts = [
     `<option value="ALL" ${_state.unifiedScope === "ALL" ? "selected" : ""}>🌐 All 4 Hospitals</option>`,
