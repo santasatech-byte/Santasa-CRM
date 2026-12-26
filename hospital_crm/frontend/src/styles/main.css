@@ -3258,3 +3258,61 @@ body.app-body {
   font-size: 12px;
   margin-bottom: 2px;
 }
+
+/* ============================================================================
+   Admin-Only Clean Glassmorphism Theme & Clutter Removal
+   ============================================================================ */
+body.admin-only-mode {
+  background: linear-gradient(135deg, #f1f5f9 0%, #f8fafc 48%, #ecfeff 100%) fixed !important;
+  color: #0f172a;
+}
+
+body.admin-only-mode #navHome,
+body.admin-only-mode #navLeads,
+body.admin-only-mode #navCallNotifications,
+body.admin-only-mode #navReviews,
+body.admin-only-mode #navReminders,
+body.admin-only-mode #adminTenantSwitcherSection,
+body.admin-only-mode .admin-tabs-nav,
+body.admin-only-mode .admin-header-bar {
+  display: none !important;
+}
+
+body.admin-only-mode .hummatic-navbar {
+  background: rgba(255, 255, 255, 0.78) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(203, 213, 225, 0.65) !important;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+}
+
+body.admin-only-mode .sar-toolbar,
+body.admin-only-mode .content-card,
+body.admin-only-mode .pt-filter-bar,
+body.admin-only-mode .sar-kpi-card,
+body.admin-only-mode .pt-kpi-card {
+  background: rgba(255, 255, 255, 0.74) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.05) !important;
+  border-radius: 14px !important;
+}
+
+body.admin-only-mode .sar-tab-btn {
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  border-radius: 10px;
+  transition: all 0.16s ease;
+}
+
+body.admin-only-mode .sar-tab-btn.active {
+  background: linear-gradient(135deg, #0f766e, #0891b2) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 4px 12px rgba(8, 145, 178, 0.25);
+}
+
+body.admin-only-mode .hummatic-table tbody tr:hover {
+  background: rgba(8, 145, 178, 0.05) !important;
+}

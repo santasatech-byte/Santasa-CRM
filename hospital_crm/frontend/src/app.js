@@ -318,6 +318,9 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   const logoAlt = isSSM ? "SSM Hospital" : (isEDC ? "Expert Diagnostic Center" : "Santasa IVF");
 
   const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
 
   if (brandImg) {
     if (isAdmin) {
@@ -431,6 +434,9 @@ function getInitialTab() {
   if (hash.includes("call")) return "calls";
   if (hash.includes("review")) return "reviews";
   const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
   if (hash.includes("dashboard") || hash.includes("home")) return isAdmin ? "admin" : "dashboard";
 
   // Fallback to persisted tab from localStorage
@@ -520,6 +526,9 @@ function switchTab(targetTab) {
     if (link) link.classList.add("active");
   } else if (norm === "admin") {
     const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
     if (!isAdmin) {
       showToast("Access restricted: Administrator privileges required.", "error");
       switchTab("dashboard");
@@ -1095,6 +1104,9 @@ function handleHashRouting() {
   }
 
   const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
   if (hash === "#dashboard" || hash === "#home" || hash === "#/dashboard") {
     switchTab(isAdmin ? "admin" : "dashboard");
   } else if (hash === "#leads" || hash === "#/leads") {
@@ -1114,6 +1126,9 @@ window.addEventListener("popstate", () => {
   const hash = window.location.hash || "";
   if (!hash || hash === "#" || hash === "#/") {
     const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
     switchTab(isAdmin ? "admin" : "dashboard");
   } else {
     handleHashRouting();
@@ -1983,6 +1998,9 @@ function updateLoginLogoByBranch(val) {
 }
 
 function clearUserDataAndDOM() {
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.remove("admin-only-mode");
+  }
   currentUser = null;
   currentHospital = "SSM";
   liveLeads = [];
@@ -2128,6 +2146,9 @@ async function loginUser(email, password) {
       handleHashRouting();
     } else {
       const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
       if (isAdmin) {
         try { localStorage.setItem("santasa_active_tab", "admin"); } catch (_) {}
         window.location.hash = "#/admin";
@@ -2172,6 +2193,9 @@ async function handleLogout() {
 
 async function switchHospitalTenant(hosp, email, password = "Executive@2026!") {
   const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
   if (!isAdmin) {
     showToast("Access restricted: Hospital switching is only available to Super Administrators.", "error");
     return;
@@ -4128,6 +4152,9 @@ function switchAdminSubTab(targetTab) {
 
 async function loadAdminDashboardData() {
   const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("admin-only-mode", Boolean(isAdmin));
+  }
   if (!isAdmin) {
     console.warn("Unauthorized attempt to load admin dashboard data");
     return;
