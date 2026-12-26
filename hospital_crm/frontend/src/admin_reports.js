@@ -2105,6 +2105,93 @@ function renderNetworkOverviewPanel() {
   `;
 }
 
+function renderUsersCrudPanel() {
+  const staff = filterByScopeAndSearch(
+    _state.data.staff,
+    (u) => `${u.full_name || ""} ${u.email || ""} ${u.hospital_code || ""} ${u.role || ""}`
+  );
+  const hbs = Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [];
+  const hbByEmail = new Map();
+  hbs.forEach((h) => {
+    if (h.executive_email) hbByEmail.set(h.executive_email.toLowerCase(), h);
+  });
+
+  const currentUserEmail = String(_callbacks.getCurrentUser?.()?.email || "").toLowerCase();
+  const hospOpts = HOSPITAL_CODES.map((c) => `<option value="${c}">${c} — ${escapeHtml(HOSPITALS[c].name)}</option>`).join("");
+
+  const trs = staff.length
+    ? staff.map((u) => {
+        const meta = getHospitalMeta(u);
+        const hb = hbByEmail.get((u.email || "").toLowerCase());
+        const isSelf = (u.email || "").toLowerCase() === currentUserEmail || (u.role || "").toUpperCase() === "SUPER_ADMIN";
+        const devStatus = hb
+          ? `<span class="badge-pill ${hb.is_logged_in !== false ? "converted" : "invalid"}">${hb.is_logged_in !== false ? "🔐 Logged In" : "🔓 Logged Out"}</span> <span style="font-size:11px;color:#64748b;">${escapeHtml(hb.desk_label || "")}</span>`
+          : `<span style="font-size:11px;color:#94a3b8;">⚪ No phone linked</span>`;
+        return `
+          <tr>
+            <td><strong>${escapeHtml(u.full_name || "User")}</strong><div style="font-size:11.5px;color:#64748b;">${escapeHtml(u.email || "")}</div></td>
+            <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span> ${escapeHtml(meta.name)}</td>
+            <td><span class="badge-pill in-progress">${escapeHtml(u.role || "EXECUTIVE")}</span></td>
+            <td>${devStatus}</td>
+            <td>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="sar-btn sar-btn-sm sar-usr-edit" data-uid="${escapeHtml(u.id)}" data-name="${escapeHtml(u.full_name || "")}" data-hosp="${meta.code}" data-role="${escapeHtml(u.role || "EXECUTIVE")}" data-email="${escapeHtml(u.email || "")}">✏ Edit</button>
+                ${isSelf ? `<span style="font-size:11px;color:#94a3b8;align-self:center;">Protected</span>` : `<button class="sar-btn sar-btn-sm sar-usr-del" data-uid="${escapeHtml(u.id)}" data-email="${escapeHtml(u.email || "")}" style="color:#dc2626;border-color:#fecaca;">🗑 Delete</button>`}
+              </div>
+            </td>
+          </tr>`;
+      }).join("")
+    : `<tr><td colspan="5" class="sar-attention-empty">No users match the current filter.</td></tr>`;
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+      <div style="font-size:13px;color:#475569;font-weight:600;">User &amp; Mobile Executive Accounts (${staff.length})</div>
+      <button id="btnUsrToggleCreate" class="sar-btn sar-btn-primary">📱 + Create User / Mobile Login</button>
+    </div>
+
+    <div id="sarUsrCreateBox" class="content-card hidden" style="margin-bottom:14px;border-left:4px solid #0d9488;">
+      <h3 style="margin:0 0 10px;font-size:14px;">Create User / Mobile Login</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">
+        <select id="inpUsrCreateHosp" class="hummatic-select">${hospOpts}</select>
+        <input id="inpUsrCreateName" class="hummatic-input" placeholder="Full Name / Desk Name" />
+        <input id="inpUsrCreateEmail" type="email" class="hummatic-input" placeholder="Login Email" />
+        <input id="inpUsrCreatePwd" type="text" class="hummatic-input" placeholder="Password (min 6 chars)" value="Santasa@2026!" />
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;">
+        <button id="btnUsrSaveCreate" class="sar-btn sar-btn-primary">Create Account</button>
+        <button id="btnUsrCancelCreate" class="sar-btn">Cancel</button>
+      </div>
+    </div>
+
+    <div id="sarUsrEditBox" class="content-card hidden" style="margin-bottom:14px;border-left:4px solid #0891b2;">
+      <h3 style="margin:0 0 10px;font-size:14px;">Edit User: <span id="lblUsrEditEmail"></span></h3>
+      <input type="hidden" id="inpUsrEditId" />
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">
+        <input id="inpUsrEditName" class="hummatic-input" placeholder="Full Name / Desk Name" />
+        <select id="inpUsrEditHosp" class="hummatic-select">${hospOpts}</select>
+        <select id="inpUsrEditRole" class="hummatic-select">
+          <option value="EXECUTIVE">EXECUTIVE</option>
+          <option value="HOSPITAL_ADMIN">HOSPITAL_ADMIN</option>
+          <option value="ADMIN">ADMIN</option>
+        </select>
+        <input id="inpUsrEditPwd" type="text" class="hummatic-input" placeholder="New Password (leave blank to keep)" />
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;">
+        <button id="btnUsrSaveEdit" class="sar-btn sar-btn-primary">Save Changes</button>
+        <button id="btnUsrCancelEdit" class="sar-btn">Cancel</button>
+      </div>
+    </div>
+
+    <div class="content-card">
+      <div class="table-responsive">
+        <table class="hummatic-table">
+          <thead><tr><th>User / Email</th><th>Hospital</th><th>Role</th><th>Phone Status</th><th>Actions (CRUD)</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
 function renderAuditLogPanel() {
   const logs = filterByScopeAndSearch(
     _state.data.auditLogs,
@@ -2184,6 +2271,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     { id: "reminders", label: "🔔 Reminders", count: remCount },
     { id: "recordings", label: "🎙 Recordings", count: recCount },
     { id: "phone-tracker", label: "📱 Phone Tracker", count: phoneMsgCount },
+    { id: "users", label: "👥 Users", count: filterByScopeAndSearch(_state.data.staff, () => "").length },
     { id: "audit-log", label: "🛡 Audit Log" },
   ];
 
@@ -2234,6 +2322,8 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       bodyEl.innerHTML = renderUnifiedCallsPanel(true);
     } else if (_state.unifiedTab === "phone-tracker") {
       bodyEl.innerHTML = renderPhoneTrackerPanel();
+    } else if (_state.unifiedTab === "users") {
+      bodyEl.innerHTML = renderUsersCrudPanel();
     } else if (_state.unifiedTab === "audit-log") {
       bodyEl.innerHTML = renderAuditLogPanel();
     }
@@ -2452,6 +2542,82 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
         _state.phoneTrackerDevice = "ALL";
         _state.unifiedTab = "phone-tracker";
         renderUnifiedAdminCenter(root);
+      });
+    });
+    bodyEl.querySelector("#btnUsrToggleCreate")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarUsrCreateBox")?.classList.toggle("hidden");
+      bodyEl.querySelector("#sarUsrEditBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnUsrCancelCreate")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarUsrCreateBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnUsrSaveCreate")?.addEventListener("click", async () => {
+      const hosp = bodyEl.querySelector("#inpUsrCreateHosp")?.value || "SSM";
+      const name = bodyEl.querySelector("#inpUsrCreateName")?.value?.trim();
+      const email = bodyEl.querySelector("#inpUsrCreateEmail")?.value?.trim();
+      const pwd = bodyEl.querySelector("#inpUsrCreatePwd")?.value?.trim();
+      if (!name || !email || !pwd) {
+        notify("Enter name, email, and password.", "error");
+        return;
+      }
+      const { data, error } = await supabase.rpc("admin_create_mobile_account", {
+        p_email: email, p_password: pwd, p_full_name: name, p_hospital_code: hosp,
+      });
+      if (error || !data?.ok) {
+        notify(error?.message || data?.error || "Failed to create user", "error");
+        return;
+      }
+      notify(`Created user ${data.email} (${data.hospital_code})`, "success");
+      renderUnifiedAdminCenter(root, { force: true });
+    });
+    bodyEl.querySelectorAll(".sar-usr-edit").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bodyEl.querySelector("#sarUsrCreateBox")?.classList.add("hidden");
+        bodyEl.querySelector("#sarUsrEditBox")?.classList.remove("hidden");
+        bodyEl.querySelector("#inpUsrEditId").value = btn.getAttribute("data-uid") || "";
+        bodyEl.querySelector("#lblUsrEditEmail").textContent = btn.getAttribute("data-email") || "";
+        bodyEl.querySelector("#inpUsrEditName").value = btn.getAttribute("data-name") || "";
+        bodyEl.querySelector("#inpUsrEditHosp").value = btn.getAttribute("data-hosp") || "SSM";
+        bodyEl.querySelector("#inpUsrEditRole").value = btn.getAttribute("data-role") || "EXECUTIVE";
+        bodyEl.querySelector("#inpUsrEditPwd").value = "";
+      });
+    });
+    bodyEl.querySelector("#btnUsrCancelEdit")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarUsrEditBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnUsrSaveEdit")?.addEventListener("click", async () => {
+      const uid = bodyEl.querySelector("#inpUsrEditId")?.value;
+      const name = bodyEl.querySelector("#inpUsrEditName")?.value?.trim();
+      const hosp = bodyEl.querySelector("#inpUsrEditHosp")?.value || "SSM";
+      const role = bodyEl.querySelector("#inpUsrEditRole")?.value || "EXECUTIVE";
+      const pwd = bodyEl.querySelector("#inpUsrEditPwd")?.value?.trim() || null;
+      if (!uid || !name) {
+        notify("Enter a valid name.", "error");
+        return;
+      }
+      const { data, error } = await supabase.rpc("admin_update_mobile_account", {
+        p_user_id: uid, p_full_name: name, p_hospital_code: hosp, p_role: role, p_new_password: pwd,
+      });
+      if (error || !data?.ok) {
+        notify(error?.message || data?.error || "Failed to update user", "error");
+        return;
+      }
+      notify(`Updated ${data.full_name} (${data.hospital_code})`, "success");
+      renderUnifiedAdminCenter(root, { force: true });
+    });
+    bodyEl.querySelectorAll(".sar-usr-del").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.getAttribute("data-uid");
+        const email = btn.getAttribute("data-email") || "this user";
+        if (!uid) return;
+        if (!window.confirm(`Delete user ${email}? This removes their login and device link permanently.`)) return;
+        const { data, error } = await supabase.rpc("admin_delete_mobile_account", { p_user_id: uid });
+        if (error || !data?.ok) {
+          notify(error?.message || data?.error || "Failed to delete user", "error");
+          return;
+        }
+        notify(`Deleted user ${email}`, "success");
+        renderUnifiedAdminCenter(root, { force: true });
       });
     });
     return reportObj;
