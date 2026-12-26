@@ -3408,10 +3408,19 @@ async function loadNotificationsAndReminders() {
       .limit(60);
 
     if (Array.isArray(calls)) {
+      const getCallExecInfo = (c) => {
+        const meta = c.provider_metadata || {};
+        const desk = (meta.desk_label || "").trim() || String(meta.notes || c.notes || "").replace(/^Desk:\s*/i, "").trim() || "Mobile Sync";
+        const hid = String(c.hospital_id || "").toLowerCase();
+        const hCode = c.hospital_code || (hid.includes("shh") ? "SHH" : hid.includes("smh") ? "SMH" : hid.includes("edc") ? "EDC" : hid.includes("ssm") ? "SSM" : (hid.replace(/^hosp-/, "").split("-")[0] || "CRM").toUpperCase());
+        const dev = meta.device_id ? ` (${String(meta.device_id).slice(0, 8)})` : "";
+        return { hCode, desk, dev, label: `${hCode} • ${desk}${dev}` };
+      };
       calls.forEach(c => {
         const isMissed = (c.status || "").toLowerCase().includes("miss");
         const callerName = c.patient_name || (c.phone_number ? `Caller (${c.phone_number})` : "Patient");
         const isRead = readIds.includes(`call-${c.id}`);
+        const exec = getCallExecInfo(c);
 
         list.push({
           id: `call-${c.id}`,
@@ -3419,10 +3428,10 @@ async function loadNotificationsAndReminders() {
           leadId: c.lead_id,
           category: isMissed ? "calls" : "history",
           type: "call",
-          badgeText: isMissed ? "Missed Call" : (c.direction === "outbound" ? "Outbound Call" : "Received Call"),
+          badgeText: isMissed ? `Missed • ${exec.hCode}` : `${c.direction === "outbound" ? "Outbound" : "Received"} • ${exec.hCode}`,
           badgeClass: isMissed ? "call" : "history",
           title: `${isMissed ? '🚨 Missed Call' : '📞 Call Log'}: ${callerName}`,
-          description: `Call duration: ${c.duration || 0}s • ${c.notes || 'Telephony mobile sync log'}`,
+          description: `📱 ${exec.label} • Duration: ${c.duration || 0}s`,
           timestamp: c.created_at,
           patientName: callerName,
           phone: c.phone_number || "",
@@ -3761,20 +3770,27 @@ function startRealtimeSubscription() {
         event: "INSERT",
         schema: "public",
         table: "calls",
-        filter: `hospital_id=eq.${currentUser?.hospital_id || getHospitalId()}`,
+        ...((currentUser?.role === "SUPER_ADMIN" || currentUser?.role === "ADMIN")
+          ? {}
+          : { filter: `hospital_id=eq.${currentUser?.hospital_id || getHospitalId()}` }),
       },
       (payload) => {
         const callRow = payload.new || {};
         const isMissed = isPendingMissedCall(callRow.status);
         const callerName = callRow.patient_name || callRow.phone_number || "Caller";
+        const meta = callRow.provider_metadata || {};
+        const desk = (meta.desk_label || "").trim() || String(meta.notes || callRow.notes || "").replace(/^Desk:\s*/i, "").trim() || "Mobile Sync";
+        const hid = String(callRow.hospital_id || "").toLowerCase();
+        const hCode = callRow.hospital_code || (hid.includes("shh") ? "SHH" : hid.includes("smh") ? "SMH" : hid.includes("edc") ? "EDC" : hid.includes("ssm") ? "SSM" : (hid.replace(/^hosp-/, "").split("-")[0] || "CRM").toUpperCase());
+        const execLabel = `${hCode} • ${desk}`;
         if (callRow.status === "In Progress") {
-          showToast(`📞 Live Call in Progress: ${callerName}`, "info");
+          showToast(`📞 Live Call [${execLabel}]: ${callerName}`, "info");
         } else {
-          showToast(isMissed ? `🚨 Missed Call from ${callerName}` : `📞 Telephony Call Logged: ${callerName}`, isMissed ? "error" : "info");
+          showToast(isMissed ? `🚨 Missed Call [${execLabel}]: ${callerName}` : `📞 Call Logged [${execLabel}]: ${callerName}`, isMissed ? "error" : "info");
         }
         playNotificationChime();
-        sendPushNotification(isMissed ? `🚨 Missed Call from ${callerName}` : `📞 Telephony Call: ${callerName}`, {
-          body: `Hospital: ${currentHospital} | Duration: ${callRow.duration || 0}s | ${callRow.status || 'Received'}`,
+        sendPushNotification(isMissed ? `🚨 Missed Call [${execLabel}]: ${callerName}` : `📞 Call [${execLabel}]: ${callerName}`, {
+          body: `Phone: ${desk} (${hCode}) | Duration: ${callRow.duration || 0}s | ${callRow.status || 'Received'}`,
           data: { tab: "calls" }
         });
 
@@ -3784,10 +3800,10 @@ function startRealtimeSubscription() {
           leadId: callRow.lead_id,
           category: isMissed ? "calls" : "history",
           type: "call",
-          badgeText: isMissed ? "Missed Call" : (callRow.status || "Received Call"),
+          badgeText: isMissed ? `Missed • ${hCode}` : `${callRow.status || "Call"} • ${hCode}`,
           badgeClass: isMissed ? "call" : "history",
           title: `${isMissed ? '🚨 Missed Call' : '📞 Call'}: ${callerName}`,
-          description: `Duration: ${callRow.duration || 0}s • ${callRow.notes || callRow.status || 'Telephony Gateway'}`,
+          description: `📱 ${execLabel} • Duration: ${callRow.duration || 0}s`,
           timestamp: callRow.created_at || new Date().toISOString(),
           patientName: callerName,
           phone: callRow.phone_number || "",

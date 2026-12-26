@@ -1050,6 +1050,8 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
     .map((c, idx) => {
       const meta = getHospitalMeta(c);
       const inc = isIncomingCall(c);
+      const desk = extractDeskLabel(c) || "Unassigned Desk";
+      const devId = String(c.device_id || c.provider_metadata?.device_id || "").trim();
       const audioHtml = c.recording_url
         ? `<div style="display:flex;align-items:center;gap:6px;"><audio class="sar-audio-player" controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:30px;width:190px;"></audio><button class="sar-btn sar-btn-sm sar-u-dl" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}" title="Download Recording">⬇</button></div>`
         : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
@@ -1061,6 +1063,7 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
         ${chkCell}
         <td style="font-size:12px;color:#64748b;">${escapeHtml(formatDateTime(c.started_at || c.created_at))}</td>
         <td><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span></td>
+        <td><div class="pt-device-chip"><span class="pt-device-desk">${escapeHtml(desk)}</span>${devId ? `<span class="pt-device-id">${escapeHtml(devId.slice(0, 10))}</span>` : ""}</div></td>
         <td style="font-weight:600;">${escapeHtml(c.patient_name || "Direct Line")}</td>
         <td style="font-family:monospace;">${escapeHtml(c.phone_number || "—")}</td>
         <td><span class="badge-pill ${inc ? "incoming" : "outgoing"}">${inc ? "Incoming" : "Outgoing"}</span></td>
@@ -1094,7 +1097,7 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
       </div>
       <div class="table-responsive">
         <table class="hummatic-table">
-          <thead><tr>${recordingsOnly ? `<th><input type="checkbox" id="sarRecSelectAll" title="Select All" /></th>` : ""}<th>Time</th><th>Branch</th><th>Patient</th><th>Phone</th><th>Direction</th><th>Duration</th><th>Status</th><th>Audio</th><th>Actions</th></tr></thead>
+          <thead><tr>${recordingsOnly ? `<th><input type="checkbox" id="sarRecSelectAll" title="Select All" /></th>` : ""}<th>Time</th><th>Branch</th><th>Executive Phone</th><th>Patient</th><th>Phone</th><th>Direction</th><th>Duration</th><th>Status</th><th>Audio</th><th>Actions</th></tr></thead>
           <tbody>${trs}</tbody>
         </table>
       </div>
