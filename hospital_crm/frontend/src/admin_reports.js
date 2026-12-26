@@ -76,7 +76,7 @@ const _state = {
   loading: false,
   reportPeriod: "daily", // daily | weekly | monthly
   reportScope: "ALL", // ALL | SSM | SHH | SMH | EDC
-  unifiedTab: "reports", // reports | eod-report | calls | leads | followups | reminders | recordings | phone-tracker
+  unifiedTab: "overview", // overview | reports | eod-report | calls | leads | followups | reminders | recordings | phone-tracker | audit-log
   eodSectionFilter: "all", // all | daily | weekly | monthly
   unifiedScope: "ALL",
   unifiedSearch: "",
@@ -320,23 +320,50 @@ export function setAdminData(partial = {}) {
   _state.data.loadedAt = new Date().toISOString();
 }
 
+let _fetchInFlight = null;
+
 export async function fetchAdminControlCenterData({ force = false } = {}) {
   if (!force && _state.data.loadedAt && _state.data.calls.length + _state.data.leads.length > 0) {
     return _state.data;
   }
+  if (_fetchInFlight) return _fetchInFlight;
 
   _state.loading = true;
-  try {
-    const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes, hbRes, auditRes] = await Promise.allSettled([
-      supabase.from("leads").select("*", { count: "exact" }).order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
-      supabase.from("calls").select("*", { count: "exact" }).order("started_at", { ascending: false }).limit(2000),
-      supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)", { count: "exact" }).order("scheduled_at", { ascending: false }).limit(1000),
-      supabase.from("reminders").select("*", { count: "exact" }).order("created_at", { ascending: false }).limit(1000),
-      supabase.from("profiles").select("*").order("full_name", { ascending: true }),
-      supabase.from("device_messages").select("*", { count: "exact" }).order("occurred_at", { ascending: false }).limit(1000),
-      supabase.from("device_heartbeats").select("*").order("last_seen_at", { ascending: false }).limit(100),
-      supabase.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(300),
-    ]);
+  _fetchInFlight = (async () => {
+    try {
+      const [leadsRes, callsRes, followupsRes, remindersRes, staffRes, msgRes, hbRes, auditRes, hospRes] = await Promise.allSettled([
+        supabase.from("leads").select("*", { count: "exact" }).order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(2000),
+        supabase.from("calls").select("*", { count: "exact" }).order("started_at", { ascending: false }).limit(2000),
+        supabase.from("followups").select("*, leads(patient_name, primary_phone, lead_status, hospital_code)", { count: "exact" }).order("scheduled_at", { ascending: false }).limit(1000),
+        supabase.from("reminders").select("*", { count: "exact" }).order("created_at", { ascending: false }).limit(1000),
+        supabase.from("profiles").select("*").order("full_name", { ascending: true }),
+        supabase.from("device_messages").select("*", { count: "exact" }).order("occurred_at", { ascending: false }).limit(1000),
+        supabase.from("device_heartbeats").select("*").order("last_seen_at", { ascending: false }).limit(100),
+        supabase.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(300),
+        supabase.from("hospitals").select("*").eq("is_active", true).order("created_at", { ascending: true }),
+      ]);
+
+      if (hospRes.status === "fulfilled" && !hospRes.value.error && Array.isArray(hospRes.value.data)) {
+        hospRes.value.data.forEach((h) => {
+          const code = String(h.code || "").toUpperCase().trim();
+          if (!code || code === "SANTASA-HQ") return;
+          if (!HOSPITALS[code]) {
+            HOSPITALS[code] = {
+              code,
+              id: h.id,
+              name: h.name || code,
+              city: h.city || "",
+              badgeClass: "ssm",
+              color: "#0ea5e9",
+            };
+          } else {
+            HOSPITALS[code].id = h.id;
+            if (h.name) HOSPITALS[code].name = h.name;
+            if (h.city) HOSPITALS[code].city = h.city;
+          }
+          if (!HOSPITAL_CODES.includes(code)) HOSPITAL_CODES.push(code);
+        });
+      }
 
     if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
       _state.data.leads = leadsRes.value.data;
@@ -374,8 +401,10 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
     console.warn("fetchAdminControlCenterData error:", err);
   } finally {
     _state.loading = false;
+    _fetchInFlight = null;
   }
-  return _state.data;
+  })();
+  return _fetchInFlight;
 }
 
 // ── Report Computation ───────────────────────────────────────────────────────
@@ -1022,7 +1051,7 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
       const meta = getHospitalMeta(c);
       const inc = isIncomingCall(c);
       const audioHtml = c.recording_url
-        ? `<div style="display:flex;align-items:center;gap:6px;"><audio class="sar-audio-player" controls preload="metadata" src="${escapeHtml(c.recording_url)}" style="height:30px;width:190px;"></audio><button class="sar-btn sar-btn-sm sar-u-dl" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}" title="Download Recording">⬇</button></div>`
+        ? `<div style="display:flex;align-items:center;gap:6px;"><audio class="sar-audio-player" controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:30px;width:190px;"></audio><button class="sar-btn sar-btn-sm sar-u-dl" data-idx="${idx}" data-kind="${recordingsOnly ? "rec" : "call"}" title="Download Recording">⬇</button></div>`
         : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
       const chkCell = recordingsOnly
         ? `<td><input type="checkbox" class="sar-rec-chk" data-idx="${idx}" /></td>`
@@ -1096,7 +1125,7 @@ function renderUnifiedLeadsPanel() {
       const phone = l.primary_phone || l.normalized_phone || "";
       const recUrl = l.recording_url || callsByLeadOrPhone.get(`id:${l.id}`) || callsByLeadOrPhone.get(`p:${normalizePhone10(phone)}`) || "";
       const audioHtml = recUrl
-        ? `<audio class="sar-audio-player" controls preload="metadata" src="${escapeHtml(recUrl)}" style="height:28px;width:175px;"></audio>`
+        ? `<audio class="sar-audio-player" controls preload="none" src="${escapeHtml(recUrl)}" style="height:28px;width:175px;"></audio>`
         : `<span style="font-size:11px;color:#94a3b8;">—</span>`;
       return `
       <tr>
@@ -1426,7 +1455,7 @@ function renderPhoneTrackerPanel() {
           const desk = c.desk_label || "Unassigned Desk";
           const devId = c.device_id || "";
           const audioHtml = c.recording_url
-            ? `<audio class="sar-audio-player" controls preload="metadata" src="${escapeHtml(c.recording_url)}" style="height:28px;width:170px;"></audio>`
+            ? `<audio class="sar-audio-player" controls preload="none" src="${escapeHtml(c.recording_url)}" style="height:28px;width:170px;"></audio>`
             : `<span style="font-size:11px;color:#94a3b8;">No recording</span>`;
           return `
           <tr>
@@ -1845,7 +1874,7 @@ function ensureAdminRealtime(root) {
 
   const triggerRefresh = () => {
     if (_realtimeTimer) clearTimeout(_realtimeTimer);
-    _realtimeTimer = setTimeout(flushOrDeferRefresh, 1500);
+    _realtimeTimer = setTimeout(flushOrDeferRefresh, 4000);
   };
 
   if (!root.dataset.audioRefreshBound) {
@@ -1864,7 +1893,7 @@ function ensureAdminRealtime(root) {
       if (document.visibilityState === "visible" && document.body.contains(root)) {
         flushOrDeferRefresh();
       }
-    }, 30000);
+    }, 60000);
   }
   if (_realtimeChannel || typeof supabase?.channel !== "function") return;
   _realtimeChannel = supabase
@@ -1877,6 +1906,200 @@ function ensureAdminRealtime(root) {
     .on("postgres_changes", { event: "*", schema: "public", table: "reminders" }, triggerRefresh)
     .on("postgres_changes", { event: "*", schema: "public", table: "audit_logs" }, triggerRefresh)
     .subscribe();
+}
+
+function renderNetworkOverviewPanel() {
+  const calls = Array.isArray(_state.data?.calls) ? _state.data.calls : [];
+  const msgs = Array.isArray(_state.data?.deviceMessages) ? _state.data.deviceMessages : [];
+  const hbs = Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [];
+  const staff = Array.isArray(_state.data?.staff) ? _state.data.staff : [];
+
+  const targetCodes = _state.unifiedScope === "ALL" ? HOSPITAL_CODES : [ _state.unifiedScope ].filter((c) => HOSPITALS[c]);
+  const hbByDev = new Map();
+  const hbByEmail = new Map();
+  hbs.forEach((hb) => {
+    if (hb.device_id) hbByDev.set(hb.device_id, hb);
+    if (hb.executive_email) hbByEmail.set(hb.executive_email.toLowerCase(), hb);
+  });
+
+  const totalOnline = hbs.filter((hb) => hb.last_seen_at && (Date.now() - new Date(hb.last_seen_at).getTime()) <= 45 * 60_000).length;
+  const totalLoggedIn = hbs.filter((hb) => hb.is_logged_in !== false).length;
+  const totalRecs = calls.filter((c) => Boolean(c.recording_url)).length;
+  const totalMissed = calls.filter((c) => isPendingMissedCall(c.status)).length;
+  const totalNoReply = msgs.filter((m) => m.direction === "incoming" && m.reply_status === "no_reply").length;
+
+  const hospOptsForForm = HOSPITAL_CODES.map((c) => `<option value="${c}">${c} — ${escapeHtml(HOSPITALS[c].name)}</option>`).join("");
+
+  const hospitalBlocks = targetCodes.map((code) => {
+    const meta = HOSPITALS[code] || { code, name: code, city: "", badgeClass: "ssm" };
+    const hCalls = calls.filter((c) => resolveHospitalCode(c) === code);
+    const hMsgs = msgs.filter((m) => resolveHospitalCode(m) === code);
+    const hRecs = hCalls.filter((c) => Boolean(c.recording_url)).length;
+    const hMissed = hCalls.filter((c) => isPendingMissedCall(c.status)).length;
+
+    // Build unified mobile list for this hospital from heartbeats + executive profiles + phone tracker keys
+    const mobileMap = new Map();
+    hbs.filter((hb) => resolveHospitalCode(hb) === code).forEach((hb) => {
+      const key = `${code}::${hb.device_id}`;
+      mobileMap.set(key, {
+        key,
+        hospitalCode: code,
+        deviceId: hb.device_id,
+        deskLabel: hb.desk_label || hb.device_id,
+        email: hb.executive_email || "",
+        hb,
+      });
+    });
+    staff.filter((s) => resolveHospitalCode(s) === code && (s.role || "").toUpperCase() === "EXECUTIVE").forEach((s) => {
+      const emailLow = (s.email || "").toLowerCase();
+      const linkedHb = hbByEmail.get(emailLow);
+      if (linkedHb && mobileMap.has(`${code}::${linkedHb.device_id}`)) return;
+      const key = linkedHb ? `${code}::${linkedHb.device_id}` : `${code}::desk:${(s.full_name || s.email || "").toLowerCase()}`;
+      if (!mobileMap.has(key)) {
+        mobileMap.set(key, {
+          key,
+          hospitalCode: code,
+          deviceId: linkedHb?.device_id || "",
+          deskLabel: s.full_name || s.email || "Executive Phone",
+          email: s.email || "",
+          hb: linkedHb || null,
+        });
+      }
+    });
+    collectDistinctPhones(hCalls, hMsgs, code).forEach((p) => {
+      if (!mobileMap.has(p.key)) {
+        mobileMap.set(p.key, {
+          key: p.key,
+          hospitalCode: code,
+          deviceId: p.deviceId,
+          deskLabel: p.deskLabel || p.label,
+          email: p.executiveEmail || "",
+          hb: p.deviceId ? hbByDev.get(p.deviceId) : null,
+        });
+      }
+    });
+
+    const mobiles = Array.from(mobileMap.values());
+    const mobileRows = mobiles.length
+      ? mobiles.map((m) => {
+          const hb = m.hb;
+          const seenMs = hb?.last_seen_at ? new Date(hb.last_seen_at).getTime() : 0;
+          const minsAgo = seenMs ? Math.max(0, Math.round((Date.now() - seenMs) / 60000)) : null;
+          const online = minsAgo !== null && minsAgo <= 45;
+          const loggedIn = hb ? hb.is_logged_in !== false : false;
+          const mCalls = hCalls.filter((c) => {
+            const dev = String(c.device_id || c.provider_metadata?.device_id || "").trim();
+            if (dev && m.deviceId) return dev === m.deviceId;
+            const d = extractDeskLabel(c);
+            return d && m.deskLabel && d.toLowerCase() === m.deskLabel.toLowerCase();
+          });
+          const mMsgs = hMsgs.filter((msg) => {
+            if (msg.device_id && m.deviceId) return msg.device_id === m.deviceId;
+            return msg.desk_label && m.deskLabel && msg.desk_label.toLowerCase() === m.deskLabel.toLowerCase();
+          });
+          const mRecs = mCalls.filter((c) => Boolean(c.recording_url)).length;
+          const mWa = mMsgs.filter((x) => x.channel === "whatsapp").length;
+          const mSms = mMsgs.filter((x) => x.channel === "sms").length;
+          const mMail = mMsgs.filter((x) => x.channel === "email").length;
+          const mPending = mMsgs.filter((x) => x.direction === "incoming" && x.reply_status === "no_reply").length;
+
+          return `
+            <tr>
+              <td>
+                <strong>${escapeHtml(m.deskLabel)}</strong>
+                <div style="font-size:11px;color:#64748b;">${escapeHtml(m.email || "—")}${m.deviceId ? ` · <code>${escapeHtml(m.deviceId.slice(0, 10))}</code>` : ""}</div>
+              </td>
+              <td>
+                ${hb
+                  ? `<span class="badge-pill ${loggedIn ? "converted" : "invalid"}">${loggedIn ? "🔐 Logged In" : "🔓 Logged Out"}</span>
+                     <span class="badge-pill ${online ? "completed" : "invalid"}">${online ? "🟢 Online" : `🔴 ${minsAgo}m ago`}</span>`
+                  : `<span class="badge-pill" style="background:#f1f5f9;color:#64748b;">⚪ Awaiting APK Login</span>`}
+              </td>
+              <td style="font-size:11.5px;color:#475569;">
+                ${hb ? `🔋 ${hb.battery_pct ?? "—"}% • WA:${hb.notification_access ? "✓" : "✕"} • SMS:${hb.sms_granted ? "✓" : "✕"} • v${escapeHtml(hb.app_version || "—")}` : "Not connected yet"}
+              </td>
+              <td><strong>${mCalls.length}</strong> <span style="font-size:11px;color:#0f766e;">(🎙 ${mRecs})</span></td>
+              <td style="font-size:12px;">💬 ${mWa} • 📱 ${mSms} • ✉ ${mMail}${mPending > 0 ? ` <span class="pt-status-badge pt-status-noreply">${mPending} pending</span>` : ""}</td>
+              <td>
+                <button class="sar-btn sar-btn-sm sar-btn-primary sar-ov-open-mobile" data-hosp="${code}" data-key="${escapeHtml(m.key)}">📊 Open Dashboard →</button>
+              </td>
+            </tr>`;
+        }).join("")
+      : `<tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:12px;">No mobiles registered under ${code} yet — click "+ New Mobile Login" above.</td></tr>`;
+
+    return `
+      <div class="content-card" style="margin-bottom:16px;">
+        <div class="section-heading-teal" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="tenant-pill ${meta.badgeClass}">${code}</span>
+            <h2 style="margin:0;">${escapeHtml(meta.name)}</h2>
+            <span style="font-size:12px;color:#64748b;">(${mobiles.length} mobile${mobiles.length === 1 ? "" : "s"})</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;font-size:12px;font-weight:600;color:#334155;">
+            <span>📞 ${hCalls.length} Calls</span>
+            <span>🎙 ${hRecs} Recs</span>
+            <span style="color:${hMissed > 0 ? "#dc2626" : "#15803d"};">⚠ ${hMissed} Missed</span>
+            <button class="sar-btn sar-btn-sm sar-ov-open-hosp" data-hosp="${code}">🏥 Hospital View →</button>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="hummatic-table">
+            <thead><tr><th>Mobile / Executive</th><th>Device Status</th><th>Health &amp; Permissions</th><th>Calls &amp; Recs</th><th>WA / SMS / Mails</th><th>Redirect</th></tr></thead>
+            <tbody>${mobileRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }).join("");
+
+  return `
+    <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <div style="font-size:13px;color:#475569;font-weight:600;">
+        Complete Network Overview — All Hospitals &amp; Individual Mobiles
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btnToggleNewHospForm" class="sar-btn">🏥 + Create Hospital</button>
+        <button id="btnToggleNewMobileForm" class="sar-btn sar-btn-primary">📱 + Create Mobile Login</button>
+      </div>
+    </div>
+
+    <div id="sarNewHospitalBox" class="content-card hidden" style="margin-bottom:14px;border-left:4px solid #0891b2;">
+      <h3 style="margin:0 0 10px;font-size:14px;">🏥 Create Multi-Tenant Hospital</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+        <input id="inpNewHospCode" class="hummatic-input" placeholder="Code (e.g. SHB)" maxlength="12" />
+        <input id="inpNewHospName" class="hummatic-input" placeholder="Hospital Full Name" />
+        <input id="inpNewHospCity" class="hummatic-input" placeholder="City (e.g. Bangalore)" />
+        <input id="inpNewHospPhone" class="hummatic-input" placeholder="Helpline Phone" />
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;">
+        <button id="btnSaveNewHospital" class="sar-btn sar-btn-primary">Save Hospital</button>
+        <button id="btnCancelNewHospital" class="sar-btn">Cancel</button>
+      </div>
+    </div>
+
+    <div id="sarNewMobileBox" class="content-card hidden" style="margin-bottom:14px;border-left:4px solid #0d9488;">
+      <h3 style="margin:0 0 10px;font-size:14px;">📱 Create Isolated Mobile Login (Zero Overlap)</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">
+        <select id="inpNewMobHosp" class="hummatic-select">${hospOptsForForm}</select>
+        <input id="inpNewMobName" class="hummatic-input" placeholder="Mobile / Desk Name (e.g. Mysore Phone 6)" />
+        <input id="inpNewMobEmail" type="email" class="hummatic-input" placeholder="Login Email (e.g. smh.phone6@santasa.com)" />
+        <input id="inpNewMobPwd" type="text" class="hummatic-input" placeholder="Password (min 6 chars)" value="Santasa@2026!" />
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;">
+        <button id="btnSaveNewMobile" class="sar-btn sar-btn-primary">Create Mobile Account</button>
+        <button id="btnCancelNewMobile" class="sar-btn">Cancel</button>
+      </div>
+    </div>
+
+    <div class="sar-kpi-grid" style="margin-bottom:14px;">
+      <div class="sar-kpi-card in"><div class="sar-kpi-label">Hospitals</div><div class="sar-kpi-val">${targetCodes.length}</div><div class="sar-kpi-sub">Active Tenants</div></div>
+      <div class="sar-kpi-card done"><div class="sar-kpi-label">Mobiles Linked</div><div class="sar-kpi-val">${hbs.length}</div><div class="sar-kpi-sub">${totalLoggedIn} Logged In • ${totalOnline} Online</div></div>
+      <div class="sar-kpi-card out"><div class="sar-kpi-label">Total Calls</div><div class="sar-kpi-val">${_state.counts.calls ?? calls.length}</div><div class="sar-kpi-sub">🎙 ${totalRecs} Recorded</div></div>
+      <div class="sar-kpi-card miss"><div class="sar-kpi-label">Missed Pending</div><div class="sar-kpi-val">${totalMissed}</div><div class="sar-kpi-sub">Needs Callback</div></div>
+      <div class="sar-kpi-card fup"><div class="sar-kpi-label">Msgs / WA / Mail</div><div class="sar-kpi-val">${_state.counts.deviceMessages ?? msgs.length}</div><div class="sar-kpi-sub">${totalNoReply} No Reply</div></div>
+    </div>
+
+    ${hospitalBlocks}
+  `;
 }
 
 function renderAuditLogPanel() {
@@ -1949,6 +2172,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   ].join("");
 
   const tabs = [
+    { id: "overview", label: "🌐 Overview" },
     { id: "reports", label: "📊 Reports" },
     { id: "eod-report", label: "📋 EOD Report" },
     { id: "calls", label: "📞 Calls", count: callsCount },
@@ -1986,7 +2210,9 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   const renderUnifiedBody = () => {
     let reportObj = null;
-    if (_state.unifiedTab === "reports") {
+    if (_state.unifiedTab === "overview") {
+      bodyEl.innerHTML = renderNetworkOverviewPanel();
+    } else if (_state.unifiedTab === "reports") {
       _state.reportScope = _state.unifiedScope;
       reportObj = computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
       bodyEl.innerHTML = renderReportsMarkup(reportObj);
@@ -2150,6 +2376,80 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     });
     bodyEl.querySelector("#sarEodPrint")?.addEventListener("click", () => {
       window.print();
+    });
+    bodyEl.querySelector("#btnToggleNewHospForm")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarNewHospitalBox")?.classList.toggle("hidden");
+      bodyEl.querySelector("#sarNewMobileBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnCancelNewHospital")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarNewHospitalBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnToggleNewMobileForm")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarNewMobileBox")?.classList.toggle("hidden");
+      bodyEl.querySelector("#sarNewHospitalBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnCancelNewMobile")?.addEventListener("click", () => {
+      bodyEl.querySelector("#sarNewMobileBox")?.classList.add("hidden");
+    });
+    bodyEl.querySelector("#btnSaveNewHospital")?.addEventListener("click", async () => {
+      const code = bodyEl.querySelector("#inpNewHospCode")?.value?.trim();
+      const name = bodyEl.querySelector("#inpNewHospName")?.value?.trim();
+      const city = bodyEl.querySelector("#inpNewHospCity")?.value?.trim();
+      const phone = bodyEl.querySelector("#inpNewHospPhone")?.value?.trim();
+      if (!code || !name) {
+        notify("Enter hospital code and full name.", "error");
+        return;
+      }
+      const { data, error } = await supabase.rpc("admin_create_hospital", {
+        p_code: code, p_name: name, p_city: city || "Hassan", p_phone: phone || null, p_address: null,
+      });
+      if (error || !data?.ok) {
+        notify(error?.message || data?.error || "Failed to create hospital", "error");
+        return;
+      }
+      notify(`Hospital ${data.code} (${data.name}) created!`, "success");
+      renderUnifiedAdminCenter(root, { force: true });
+    });
+    bodyEl.querySelector("#btnSaveNewMobile")?.addEventListener("click", async () => {
+      const hospitalCode = bodyEl.querySelector("#inpNewMobHosp")?.value || "SSM";
+      const fullName = bodyEl.querySelector("#inpNewMobName")?.value?.trim();
+      const email = bodyEl.querySelector("#inpNewMobEmail")?.value?.trim();
+      const password = bodyEl.querySelector("#inpNewMobPwd")?.value?.trim();
+      if (!fullName || !email || !password) {
+        notify("Enter mobile name, email, and password.", "error");
+        return;
+      }
+      const { data, error } = await supabase.rpc("admin_create_mobile_account", {
+        p_email: email, p_password: password, p_full_name: fullName, p_hospital_code: hospitalCode,
+      });
+      if (error || !data?.ok) {
+        notify(error?.message || data?.error || "Failed to create mobile account", "error");
+        return;
+      }
+      notify(`Mobile account ready: ${data.email} (${data.hospital_code})`, "success");
+      renderUnifiedAdminCenter(root, { force: true });
+    });
+    bodyEl.querySelectorAll(".sar-ov-open-mobile").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const h = btn.getAttribute("data-hosp") || "ALL";
+        const k = btn.getAttribute("data-key") || "ALL";
+        _state.unifiedScope = h;
+        _state.reportScope = h;
+        _state.phoneTrackerDevice = k;
+        _state.phoneTrackerChannel = "calls";
+        _state.unifiedTab = "phone-tracker";
+        renderUnifiedAdminCenter(root);
+      });
+    });
+    bodyEl.querySelectorAll(".sar-ov-open-hosp").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const h = btn.getAttribute("data-hosp") || "ALL";
+        _state.unifiedScope = h;
+        _state.reportScope = h;
+        _state.phoneTrackerDevice = "ALL";
+        _state.unifiedTab = "phone-tracker";
+        renderUnifiedAdminCenter(root);
+      });
     });
     return reportObj;
   };
