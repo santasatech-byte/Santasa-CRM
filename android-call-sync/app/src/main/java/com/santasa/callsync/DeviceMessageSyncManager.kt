@@ -219,9 +219,15 @@ object DeviceMessageSyncManager {
         }
     }
 
-    fun sendHeartbeat(context: Context) {
+    fun sendHeartbeat(
+        context: Context,
+        isLoggedIn: Boolean = SyncConfig.isLoggedIn(context),
+        overrideHospitalCode: String? = null,
+        overrideDeskLabel: String? = null,
+        overrideEmail: String? = null
+    ) {
         val appContext = context.applicationContext
-        if (!SyncConfig.isLoggedIn(appContext)) return
+        if (isLoggedIn && !SyncConfig.isLoggedIn(appContext)) return
         try {
             val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
             val batteryPct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -244,22 +250,23 @@ object DeviceMessageSyncManager {
                 appContext, audioPerm
             ) == PackageManager.PERMISSION_GRANTED
             val appVersion = try {
-                appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "1.3.0"
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "1.6.3"
             } catch (_: Exception) {
-                "1.3.0"
+                "1.6.3"
             }
 
             val payload = JSONObject().apply {
                 put("p_device_id", SyncConfig.getDeviceId(appContext))
-                put("p_hospital_code", SyncConfig.getHospitalCode(appContext))
-                put("p_desk_label", SyncConfig.getDeskLabel(appContext))
-                put("p_executive_email", SyncConfig.getUserEmail(appContext))
+                put("p_hospital_code", overrideHospitalCode ?: SyncConfig.getHospitalCode(appContext))
+                put("p_desk_label", overrideDeskLabel ?: SyncConfig.getDeskLabel(appContext))
+                put("p_executive_email", overrideEmail ?: SyncConfig.getUserEmail(appContext))
                 put("p_app_version", appVersion)
                 if (batteryPct != null) put("p_battery_pct", batteryPct) else put("p_battery_pct", JSONObject.NULL)
                 put("p_notification_access", notifGranted)
                 put("p_sms_granted", smsGranted)
                 put("p_call_log_granted", callLogGranted)
                 put("p_audio_granted", audioGranted)
+                put("p_is_logged_in", isLoggedIn)
             }
 
             val request = Request.Builder()

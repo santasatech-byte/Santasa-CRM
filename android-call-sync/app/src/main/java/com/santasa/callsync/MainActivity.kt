@@ -235,6 +235,9 @@ class MainActivity : AppCompatActivity() {
                             this,
                             "Signed in: ${result.email} (${result.hospitalCode} • ${result.role})"
                         )
+                        authExecutor.execute {
+                            DeviceMessageSyncManager.sendHeartbeat(applicationContext, isLoggedIn = true)
+                        }
                         renderAuthState()
                         if (hasPermission(Manifest.permission.READ_PHONE_STATE) &&
                             hasPermission(Manifest.permission.READ_CALL_LOG)
@@ -254,9 +257,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleLogout() {
+        val hosp = SyncConfig.getHospitalCode(this)
+        val desk = SyncConfig.getDeskLabel(this)
+        val email = SyncConfig.getUserEmail(this)
         stopSyncService()
         SyncConfig.clearLoginSession(this)
         SyncConfig.appendLog(this, "Signed out")
+        authExecutor.execute {
+            DeviceMessageSyncManager.sendHeartbeat(
+                applicationContext,
+                isLoggedIn = false,
+                overrideHospitalCode = hosp,
+                overrideDeskLabel = desk,
+                overrideEmail = email
+            )
+        }
         renderAuthState()
     }
 

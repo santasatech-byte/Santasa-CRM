@@ -4331,10 +4331,16 @@ function renderAdminStaff() {
     return;
   }
 
+  const hbs = window.SantasaAdminReports?.getDeviceHeartbeats?.() || [];
   tbody.innerHTML = staffList.map(s => {
     const meta = HOSPITAL_DIRECTORY[s.hospital_code] || { name: s.hospital_name || "Hospital", badgeClass: "ssm" };
     const roleLabel = s.role === "SUPER_ADMIN" ? "Super Admin" : (s.role === "HOSPITAL_ADMIN" ? "Hospital Admin" : "CRM Executive");
     const roleClass = s.role === "SUPER_ADMIN" ? "super-admin" : (s.role === "HOSPITAL_ADMIN" ? "hospital-admin" : "executive");
+    const devHb = hbs.find(h => (h.executive_email || "").toLowerCase() === (s.email || "").toLowerCase());
+    const devLoggedIn = devHb && devHb.is_logged_in !== false;
+    const devBadge = devHb
+      ? `<div style="margin-top:4px;font-size:11px;font-weight:600;color:${devLoggedIn ? "#15803d" : "#b45309"};">${devLoggedIn ? "🔐 Phone Logged In" : "🔓 Phone Logged Out"}${devHb.desk_label ? ` (${escapeHtml(devHb.desk_label)})` : ""}</div>`
+      : `<div style="margin-top:4px;font-size:11px;color:#94a3b8;">📱 No phone linked yet</div>`;
 
     return `
       <tr>
@@ -4361,6 +4367,7 @@ function renderAdminStaff() {
           <span class="status-pill status-active" style="display: inline-flex; align-items: center; gap: 5px;">
             <span class="status-dot"></span> Active
           </span>
+          ${devBadge}
         </td>
         <td>
           <button class="admin-table-action-btn btn-edit-staff-row" data-id="${s.id}">

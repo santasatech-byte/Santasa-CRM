@@ -1546,13 +1546,18 @@ function renderPhoneTrackerPanel() {
           const seenMs = hb.last_seen_at ? new Date(hb.last_seen_at).getTime() : 0;
           const minsAgo = seenMs ? Math.max(0, Math.round((Date.now() - seenMs) / 60000)) : 9999;
           const online = minsAgo <= 45;
+          const isLoggedIn = hb.is_logged_in !== false;
           const meta = getHospitalMeta(hb);
           return `
             <div style="background:#fff;border:1px solid ${online ? "#bbf7d0" : "#fecaca"};border-left:4px solid ${online ? "#16a34a" : "#dc2626"};border-radius:10px;padding:10px 12px;font-size:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px;flex-wrap:wrap;">
                 <div><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span> <strong>${escapeHtml(hb.desk_label || hb.device_id)}</strong></div>
-                <span class="badge-pill ${online ? "completed" : "invalid"}">${online ? "🟢 Online" : `🔴 Offline (${minsAgo}m)`}</span>
+                <div style="display:flex;gap:4px;align-items:center;">
+                  <span class="badge-pill ${isLoggedIn ? "converted" : "invalid"}">${isLoggedIn ? "🔐 Logged In" : "🔓 Logged Out"}</span>
+                  <span class="badge-pill ${online ? "completed" : "invalid"}">${online ? "🟢 Online" : `🔴 Offline (${minsAgo}m)`}</span>
+                </div>
               </div>
+              ${hb.executive_email ? `<div style="font-size:11px;color:#334155;margin-bottom:4px;">👤 ${escapeHtml(hb.executive_email)}</div>` : ""}
               <div style="color:#475569;display:flex;flex-wrap:wrap;gap:8px;font-size:11px;">
                 <span>🔋 ${hb.battery_pct ?? "—"}%</span>
                 <span>🔔 WA/Mail: <strong>${hb.notification_access ? "ON" : "OFF"}</strong></span>
@@ -2214,6 +2219,7 @@ export const SantasaAdminReports = {
   printReport,
   renderAdminReports,
   renderUnifiedAdminCenter,
+  getDeviceHeartbeats: () => (Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : []),
   initAdminReports,
 };
 
