@@ -319,7 +319,6 @@ class MainActivity : AppCompatActivity() {
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.READ_MEDIA_AUDIO)
-            perms.add(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
@@ -410,9 +409,21 @@ class MainActivity : AppCompatActivity() {
 
         SyncConfig.setDeskLabel(this, etDeskLabel.text?.toString() ?: "")
         SyncConfig.setAutoSyncEnabled(this, true)
+        // Stop foreground CallSyncService so zero notification is shown in the notification panel;
+        // DeviceNotificationListener + CallStateMonitor + WorkManager handle 24/7 silent sync.
+        stopService(Intent(this, CallSyncService::class.java))
+        SyncNotifications.cancelResumeNotification(this)
         CallLogSweepWorker.schedulePeriodicSweep(this)
-        val intent = Intent(this, CallSyncService::class.java)
-        ContextCompat.startForegroundService(this, intent)
+        CallLogSweepWorker.enqueueImmediateSweep(this)
+        if (isNotificationListenerEnabled()) {
+            try {
+                android.service.notification.NotificationListenerService.requestRebind(
+                    ComponentName(this, DeviceNotificationListener::class.java)
+                )
+            } catch (_: Exception) {}
+        }
+        refreshServiceStatus()
+        SyncConfig.appendLog(this, "Silent background sync active (no notification)")
     }
 
     private fun stopSyncService() {
@@ -432,9 +443,8 @@ class MainActivity : AppCompatActivity() {
         val hosp = SyncConfig.getHospitalCode(this)
         val desk = SyncConfig.getDeskLabel(this)
         tvServiceStatus.text = when {
-            running -> "Service: Running ($hosp • $desk)"
-            autoEnabled -> "Service: Sweep Active ($hosp • $desk)"
-            else -> "Service: Stopped"
+            running || autoEnabled -> "Sync: Silent Active ($hosp • $desk)"
+            else -> "Sync: Stopped"
         }
     }
 

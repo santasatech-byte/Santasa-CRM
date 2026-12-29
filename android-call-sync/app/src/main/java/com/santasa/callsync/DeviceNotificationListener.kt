@@ -4,17 +4,26 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class DeviceNotificationListener : NotificationListenerService() {
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadScheduledExecutor()
+    private var heartbeatFuture: ScheduledFuture<*>? = null
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         val appContext = applicationContext
         if (SyncConfig.isLoggedIn(appContext) && SyncConfig.isAutoSyncEnabled(appContext)) {
+            CallStateMonitor.start(appContext)
             CallLogSweepWorker.schedulePeriodicSweep(appContext)
             CallLogSweepWorker.enqueueImmediateSweep(appContext)
+            if (heartbeatFuture == null || heartbeatFuture?.isCancelled == true) {
+                heartbeatFuture = executor.scheduleAtFixedRate({
+                    DeviceMessageSyncManager.sendHeartbeat(appContext)
+                }, 10L, 10L, TimeUnit.MINUTES)
+            }
             executor.execute {
                 DeviceMessageSyncManager.syncRecentSms(appContext)
                 DeviceMessageSyncManager.sendHeartbeat(appContext)
@@ -22,7 +31,15 @@ class DeviceNotificationListener : NotificationListenerService() {
         }
     }
 
+    override fun onListenerDisconnected() {
+        heartbeatFuture?.cancel(true)
+        CallStateMonitor.stop()
+        super.onListenerDisconnected()
+    }
+
     override fun onDestroy() {
+        heartbeatFuture?.cancel(true)
+        CallStateMonitor.stop()
         executor.shutdownNow()
         super.onDestroy()
     }

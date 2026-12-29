@@ -24,33 +24,7 @@ class BootReceiver : BroadcastReceiver() {
 
         CallLogSweepWorker.schedulePeriodicSweep(context)
         CallLogSweepWorker.enqueueImmediateSweep(context)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            SyncConfig.appendLog(
-                context,
-                "Boot/update: 15-min sweep armed; tap notification to resume live listener"
-            )
-            SyncNotifications.postTapToResumeNotification(context, "Device restarted")
-            return
-        }
-
-        try {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, CallSyncService::class.java)
-            )
-            SyncConfig.appendLog(context, "Boot/update: restarted CallSyncService + sweep")
-        } catch (e: Exception) {
-            val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                e is ForegroundServiceStartNotAllowedException
-            ) {
-                "Background FGS restricted"
-            } else {
-                "Service restart deferred"
-            }
-            SyncConfig.appendLog(context, "Boot/update FGS fallback ($reason); sweep armed")
-            SyncNotifications.postTapToResumeNotification(context, reason)
-        }
+        SyncConfig.appendLog(context, "Boot/update: silent background sync armed")
     }
 
     companion object {
