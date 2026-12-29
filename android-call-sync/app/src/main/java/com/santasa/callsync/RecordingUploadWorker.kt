@@ -56,22 +56,24 @@ class RecordingUploadWorker(
             }
         }
 
-        // Wait briefly and verify file size is stable so we never upload a partially-flushed OEM recording
+        // Wait briefly and verify file size is stable ONLY when both reads return valid positive sizes
         val initialSize = queryCurrentSize(match.uri)
         try { Thread.sleep(1500L) } catch (_: InterruptedException) {}
         val stableSize = queryCurrentSize(match.uri)
-        if (stableSize <= 0L || (initialSize > 0L && stableSize != initialSize)) {
-            if (runAttemptCount < MAX_ATTEMPTS) {
-                SyncConfig.appendLog(applicationContext, "Recording still finalizing for $phone10; retrying")
-                return Result.retry()
-            }
+        if (initialSize > 0L && stableSize > 0L && stableSize != initialSize && runAttemptCount < MAX_ATTEMPTS) {
+            SyncConfig.appendLog(applicationContext, "Recording still finalizing for $phone10; retrying")
+            return Result.retry()
         }
 
         val epochSec = callDateMs / 1000L
         val objectPath = "$hospitalCode/${phone10}_${epochSec}_cid-$callId.${match.extension}"
         val uploadUrl = "${SyncConfig.STORAGE_UPLOAD_BASE}/$objectPath"
         val mediaType = match.mimeType.toMediaType()
-        val finalContentLen = if (stableSize > 0L) stableSize else match.sizeBytes
+        val finalContentLen = when {
+            stableSize > 0L -> stableSize
+            match.sizeBytes > 0L -> match.sizeBytes
+            else -> -1L
+        }
 
         val streamingBody = object : RequestBody() {
             override fun contentType(): MediaType = mediaType
@@ -247,6 +249,24 @@ class RecordingUploadWorker(
     }
 
     private fun queryCurrentSize(uri: Uri): Long {
+        try {
+            applicationContext.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Audio.Media.SIZE),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                    if (idx >= 0) {
+                        val s = c.getLong(idx)
+                        if (s > 0L) return s
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
         return try {
             applicationContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
                 afd.length
@@ -283,7 +303,10 @@ class RecordingUploadWorker(
             "recordings/call",
             "call recordings",
             "call_rec",
+            "call_recording",
+            "callrec",
             "record/call",
+            "recordings/record",
             "callrecordings",
             "sound_recorder/call",
             "miui/sound_recorder"
