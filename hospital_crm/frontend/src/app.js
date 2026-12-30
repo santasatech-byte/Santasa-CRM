@@ -351,7 +351,8 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   }
   const navAdmin = document.getElementById("navAdmin");
   const navCrmLeads = document.getElementById("navCrmLeads");
-  const isSantasaExec = !isAdmin && (currentHospital === "SMH" || currentHospital === "SHH");
+  const hCodeNorm = String(currentHospital || "").trim().toUpperCase();
+  const isSantasaExec = !isAdmin && (hCodeNorm === "SMH" || hCodeNorm === "SHH" || isSantasa);
   if (navCrmLeads) {
     if (isSantasaExec) {
       navCrmLeads.classList.remove("hidden");
@@ -538,7 +539,8 @@ function switchTab(targetTab) {
     const link = document.getElementById("navLeads");
     if (link) link.classList.add("active");
   } else if (norm === "crmLeads") {
-    if (currentHospital !== "SMH" && currentHospital !== "SHH") {
+    const hCodeNorm = String(currentHospital || "").trim().toUpperCase();
+    if (hCodeNorm !== "SMH" && hCodeNorm !== "SHH") {
       showToast("CRM Leads is available only for Santasa branches (Mysore / Hassan).", "info");
       switchTab("dashboard");
       return;
@@ -2135,15 +2137,9 @@ function clearUserDataAndDOM() {
   // Reset Admin & Tenant isolation elements
   const navAdmin = document.getElementById("navAdmin");
   const navCrmLeads = document.getElementById("navCrmLeads");
-  const isSantasaExec = !isAdmin && (currentHospital === "SMH" || currentHospital === "SHH");
   if (navCrmLeads) {
-    if (isSantasaExec) {
-      navCrmLeads.classList.remove("hidden");
-      navCrmLeads.style.setProperty("display", "inline-flex", "important");
-    } else {
-      navCrmLeads.classList.add("hidden");
-      navCrmLeads.style.setProperty("display", "none", "important");
-    }
+    navCrmLeads.classList.add("hidden");
+    navCrmLeads.style.setProperty("display", "none", "important");
   }
   if (navAdmin) {
     navAdmin.classList.add("hidden");
