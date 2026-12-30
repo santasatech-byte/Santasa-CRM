@@ -3316,3 +3316,498 @@ body.admin-only-mode .sar-tab-btn.active {
 body.admin-only-mode .hummatic-table tbody tr:hover {
   background: rgba(8, 145, 178, 0.05) !important;
 }
+
+/* ============================================================================
+   Santasa Executive Modern UI Theme (SMH / SHH ONLY — strictly scoped)
+   Refined pearl/mist canvas, frosted glass header, elevated crisp cards,
+   WCAG AA high contrast, smooth micro-transitions & mobile polish (<=768px).
+   ============================================================================ */
+body.santasa-exec-mode {
+  --sx-teal: #0f766e;
+  --sx-teal-mid: #0d9488;
+  --sx-teal-soft: #f0fdfa;
+  --sx-plum: #5b2c6f;
+  --sx-plum-dark: #4a1f5e;
+  --sx-plum-soft: #f7f1fb;
+  --sx-ink: #0f172a;
+  --sx-ink-2: #334155;
+  --sx-muted: #475569;
+  --sx-border: rgba(148, 163, 184, 0.28);
+  --sx-border-strong: rgba(100, 116, 139, 0.32);
+  --sx-surface: rgba(255, 255, 255, 0.92);
+  --sx-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.035);
+  --sx-shadow-md: 0 4px 10px rgba(15, 23, 42, 0.05), 0 12px 28px -8px rgba(15, 23, 42, 0.08);
+  --sx-radius: 14px;
+
+  color: var(--sx-ink);
+  background:
+    radial-gradient(960px 520px at 8% -6%, rgba(13, 148, 136, 0.10), transparent 62%),
+    radial-gradient(880px 500px at 94% -4%, rgba(104, 51, 129, 0.09), transparent 60%),
+    radial-gradient(760px 540px at 50% 108%, rgba(14, 165, 233, 0.06), transparent 65%),
+    #f6f8fb fixed !important;
+}
+
+/* Frosted Glass Navbar */
+body.santasa-exec-mode .hummatic-header {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+body.santasa-exec-mode .hummatic-nav-left {
+  gap: 1.75rem;
+}
+
+body.santasa-exec-mode .hummatic-nav-menu {
+  gap: 0.35rem;
+  flex-wrap: nowrap;
+}
+
+/* Sleek Pill Nav Tabs */
+body.santasa-exec-mode .hummatic-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.42rem 0.85rem;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sx-ink-2);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+body.santasa-exec-mode .hummatic-nav-link:hover {
+  color: var(--sx-ink);
+  background: rgba(15, 118, 110, 0.07);
+  border-color: rgba(15, 118, 110, 0.12);
+}
+
+body.santasa-exec-mode .hummatic-nav-link.active {
+  color: #ffffff;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--sx-teal), var(--sx-teal-mid));
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(15, 118, 110, 0.24);
+}
+
+body.santasa-exec-mode .hummatic-nav-link.active .nav-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* Accent Pill for #navCrmLeads (Santasa Signature Plum) */
+body.santasa-exec-mode #navCrmLeads {
+  background: var(--sx-plum-soft);
+  color: var(--sx-plum);
+  border: 1px solid rgba(91, 44, 111, 0.24);
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(91, 44, 111, 0.08);
+}
+
+body.santasa-exec-mode #navCrmLeads:hover {
+  background: #ede1f6;
+  color: var(--sx-plum-dark);
+  border-color: rgba(91, 44, 111, 0.38);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(91, 44, 111, 0.16);
+}
+
+body.santasa-exec-mode #navCrmLeads.active {
+  background: linear-gradient(135deg, #683381, #4a1f5e);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 5px 14px rgba(91, 44, 111, 0.28);
+}
+
+body.santasa-exec-mode .hummatic-user-btn {
+  border-radius: 999px;
+  border: 1px solid var(--sx-border);
+  background: rgba(255, 255, 255, 0.72);
+  padding: 6px 12px;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+body.santasa-exec-mode .hummatic-user-btn:hover {
+  background: #ffffff;
+  border-color: var(--sx-border-strong);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+body.santasa-exec-mode .hummatic-dropdown-menu {
+  border-radius: 12px;
+  border: 1px solid var(--sx-border);
+  box-shadow: var(--sx-shadow-md);
+}
+
+/* Main Content Spacing */
+body.santasa-exec-mode .hummatic-main-content {
+  padding-top: 1.5rem;
+  padding-bottom: 2.5rem;
+}
+
+/* Elevated Crisp Cards */
+body.santasa-exec-mode .content-card,
+body.santasa-exec-mode .leads-unified-header-card,
+body.santasa-exec-mode .reminder-card,
+body.santasa-exec-mode .pt-filter-bar {
+  background: var(--sx-surface);
+  border: 1px solid var(--sx-border);
+  border-radius: var(--sx-radius);
+  box-shadow: var(--sx-shadow-sm);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+body.santasa-exec-mode .reminder-card:hover {
+  border-color: rgba(15, 118, 110, 0.28);
+  box-shadow: var(--sx-shadow-md);
+}
+
+/* Missed Alert Banner */
+body.santasa-exec-mode .missed-alert-banner {
+  background: linear-gradient(135deg, #fff5f5, #fef2f2);
+  border: 1px solid rgba(220, 38, 38, 0.24);
+  border-left: 4px solid #dc2626;
+  border-radius: var(--sx-radius);
+  box-shadow: 0 4px 16px rgba(220, 38, 38, 0.08);
+  color: #7f1d1d;
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+body.santasa-exec-mode .missed-alert-banner:hover {
+  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.12);
+}
+
+/* KPI Cards & Tabular Numerals */
+body.santasa-exec-mode .kpi-card,
+body.santasa-exec-mode .sar-kpi-card,
+body.santasa-exec-mode .pt-kpi-card {
+  background: #ffffff;
+  border: 1px solid var(--sx-border);
+  border-radius: var(--sx-radius);
+  box-shadow: var(--sx-shadow-sm);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+body.santasa-exec-mode .kpi-card:hover,
+body.santasa-exec-mode .sar-kpi-card:hover,
+body.santasa-exec-mode .pt-kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(15, 118, 110, 0.28);
+  box-shadow: var(--sx-shadow-md);
+}
+
+body.santasa-exec-mode .kpi-label {
+  color: var(--sx-muted);
+  font-weight: 600;
+}
+
+body.santasa-exec-mode .kpi-value,
+body.santasa-exec-mode .pt-kpi-main,
+body.santasa-exec-mode .sar-kpi-value,
+body.santasa-exec-mode .meta-ads-kpi-value,
+body.santasa-exec-mode .ma-kpi-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  color: var(--sx-ink);
+}
+
+body.santasa-exec-mode .kpi-subtext {
+  color: var(--sx-muted);
+}
+
+/* Crisp Tables */
+body.santasa-exec-mode .table-responsive {
+  border-radius: 12px;
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  background: #ffffff;
+}
+
+body.santasa-exec-mode .hummatic-table thead th {
+  background: #f8fafc;
+  color: var(--sx-ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(203, 213, 225, 0.8);
+}
+
+body.santasa-exec-mode .hummatic-table tbody td {
+  color: var(--sx-ink-2);
+  padding: 12px 14px;
+  border-bottom: 1px solid #f1f5f9;
+  transition: background-color 0.14s ease;
+}
+
+body.santasa-exec-mode .hummatic-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+body.santasa-exec-mode .hummatic-table tbody tr:hover td {
+  background: rgba(15, 118, 110, 0.04);
+}
+
+/* Inputs & Selects */
+body.santasa-exec-mode .hummatic-input,
+body.santasa-exec-mode .hummatic-select,
+body.santasa-exec-mode .hummatic-textarea,
+body.santasa-exec-mode .inline-search-input {
+  border: 1px solid var(--sx-border-strong);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--sx-ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+body.santasa-exec-mode .hummatic-input:focus,
+body.santasa-exec-mode .hummatic-select:focus,
+body.santasa-exec-mode .hummatic-textarea:focus,
+body.santasa-exec-mode .inline-search-input:focus {
+  outline: none;
+  border-color: var(--sx-teal-mid);
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.15);
+}
+
+/* Polished Buttons */
+body.santasa-exec-mode .btn-create-lead,
+body.santasa-exec-mode .btn-teal-apply,
+body.santasa-exec-mode .btn-teal-submit,
+body.santasa-exec-mode .sar-btn-primary {
+  background: linear-gradient(135deg, var(--sx-teal), var(--sx-teal-mid));
+  color: #ffffff;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(15, 118, 110, 0.2);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+body.santasa-exec-mode .btn-create-lead:hover,
+body.santasa-exec-mode .btn-teal-apply:hover,
+body.santasa-exec-mode .btn-teal-submit:hover,
+body.santasa-exec-mode .sar-btn-primary:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(15, 118, 110, 0.26);
+}
+
+body.santasa-exec-mode .btn-filter-dropdown-toggle,
+body.santasa-exec-mode .btn-refresh-admin,
+body.santasa-exec-mode .sar-btn {
+  border-radius: 10px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+body.santasa-exec-mode .btn-filter-dropdown-toggle:hover,
+body.santasa-exec-mode .sar-btn:hover {
+  transform: translateY(-1px);
+}
+
+body.santasa-exec-mode .sar-btn-dial {
+  border-radius: 9px;
+  font-weight: 600;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+body.santasa-exec-mode .sar-btn-wa,
+body.santasa-exec-mode .btn-whatsapp-header,
+body.santasa-exec-mode .ma-act-wa {
+  border-radius: 9px;
+  font-weight: 600;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+body.santasa-exec-mode .sar-btn-dial:hover,
+body.santasa-exec-mode .sar-btn-wa:hover,
+body.santasa-exec-mode .ma-act-wa:hover,
+body.santasa-exec-mode .ma-act-edit:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1);
+}
+
+/* Status Pills & Badges (WCAG AA contrast) */
+body.santasa-exec-mode .badge-pill,
+body.santasa-exec-mode .pt-status-badge,
+body.santasa-exec-mode .tenant-pill {
+  border-radius: 999px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+body.santasa-exec-mode .badge-pill.converted,
+body.santasa-exec-mode .badge-pill.completed,
+body.santasa-exec-mode .badge-pill.done {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+body.santasa-exec-mode .badge-pill.in-progress,
+body.santasa-exec-mode .badge-pill.fup {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+body.santasa-exec-mode .badge-pill.miss {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+
+/* Meta Ads / CRM Leads Polish (.meta-ads-* & .ma-* & .sar-tab-btn) */
+body.santasa-exec-mode .sar-kpi-grid {
+  gap: 0.85rem;
+}
+
+body.santasa-exec-mode .sar-tab-btn {
+  border-radius: 999px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body.santasa-exec-mode .sar-tab-btn.active {
+  background: linear-gradient(135deg, var(--sx-teal), var(--sx-teal-mid));
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 3px 10px rgba(15, 118, 110, 0.22);
+}
+
+body.santasa-exec-mode .sar-audio-player {
+  border-radius: 999px;
+  max-width: 100%;
+}
+
+body.santasa-exec-mode .ma-act-edit,
+body.santasa-exec-mode .ma-act-wa {
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+body.santasa-exec-mode .ma-act-edit {
+  border-radius: 9px;
+}
+
+body.santasa-exec-mode .meta-ads-card,
+body.santasa-exec-mode .ma-lead-card {
+  background: #ffffff;
+  border: 1px solid var(--sx-border);
+  border-radius: var(--sx-radius);
+  box-shadow: var(--sx-shadow-sm);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+body.santasa-exec-mode .meta-ads-card:hover,
+body.santasa-exec-mode .ma-lead-card:hover {
+  border-color: rgba(91, 44, 111, 0.26);
+  box-shadow: var(--sx-shadow-md);
+}
+
+body.santasa-exec-mode .meta-ads-chip,
+body.santasa-exec-mode .ma-chip {
+  border-radius: 999px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Focus-visible accessibility ring */
+body.santasa-exec-mode :is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--sx-teal-mid);
+  outline-offset: 2px;
+}
+
+/* Responsive Mobile Polish (<= 768px) */
+@media (max-width: 768px) {
+  body.santasa-exec-mode .hummatic-header {
+    height: auto;
+    min-height: 56px;
+    padding: 0.55rem 0.85rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  body.santasa-exec-mode .hummatic-nav-left {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  body.santasa-exec-mode .brand-logo-img {
+    height: 34px;
+  }
+
+  body.santasa-exec-mode .hummatic-nav-menu {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 0.35rem;
+  }
+
+  body.santasa-exec-mode .hummatic-nav-menu::-webkit-scrollbar {
+    display: none;
+  }
+
+  body.santasa-exec-mode .hummatic-nav-link {
+    padding: 0.38rem 0.72rem;
+    font-size: 12.5px;
+    flex-shrink: 0;
+  }
+
+  body.santasa-exec-mode .hummatic-nav-right {
+    margin-left: auto;
+    gap: 0.5rem;
+  }
+
+  body.santasa-exec-mode .hummatic-main-content {
+    padding: 0.9rem 0.75rem 2rem;
+  }
+
+  body.santasa-exec-mode .content-card,
+  body.santasa-exec-mode .leads-unified-header-card,
+  body.santasa-exec-mode .reminder-card,
+  body.santasa-exec-mode .pt-filter-bar {
+    padding: 0.95rem;
+    border-radius: 12px;
+  }
+
+  body.santasa-exec-mode .kpi-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+
+  body.santasa-exec-mode .kpi-card {
+    padding: 0.95rem;
+    border-radius: 12px;
+  }
+
+  body.santasa-exec-mode .kpi-value {
+    font-size: 24px;
+  }
+
+  body.santasa-exec-mode .inline-search-input,
+  body.santasa-exec-mode .inline-search-input:focus {
+    width: 100% !important;
+  }
+
+  body.santasa-exec-mode .leads-bar-controls {
+    width: 100%;
+  }
+
+  body.santasa-exec-mode .hummatic-table thead th,
+  body.santasa-exec-mode .hummatic-table tbody td {
+    padding: 9px 10px;
+    font-size: 12px;
+  }
+
+  body.santasa-exec-mode .sar-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

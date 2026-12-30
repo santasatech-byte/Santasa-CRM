@@ -353,6 +353,9 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
   const navCrmLeads = document.getElementById("navCrmLeads");
   const hCodeNorm = String(currentHospital || "").trim().toUpperCase();
   const isSantasaExec = !isAdmin && (hCodeNorm === "SMH" || hCodeNorm === "SHH" || isSantasa);
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("santasa-exec-mode", Boolean(isSantasaExec));
+  }
   if (navCrmLeads) {
     if (isSantasaExec) {
       navCrmLeads.classList.remove("hidden");
@@ -589,13 +592,24 @@ async function loadCrmLeadsView(force = true) {
     };
   }
 
+  const branchName = hospCode === "SMH" ? "Santasa Mysore" : "Santasa Hassan";
+  const branchAccent = hospCode === "SMH" ? "#0f766e" : "#1d4ed8";
+  const branchBg = hospCode === "SMH" ? "#ccfbf1" : "#dbeafe";
+  const branchBorder = hospCode === "SMH" ? "#99f6e4" : "#bfdbfe";
+
   container.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-      <div class="section-heading-teal" style="margin-bottom:0;">
-        <span class="teal-bar"></span>
-        <h2 style="margin:0;">🎯 CRM Leads — Meta Ads (${hospCode === "SMH" ? "Santasa Mysore" : "Santasa Hassan"})</h2>
+    <div class="santasa-crm-header-strip" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;padding:14px 18px;border-radius:16px;background:linear-gradient(135deg,rgba(255,255,255,0.96) 0%,rgba(240,253,250,0.92) 100%);border:1px solid rgba(15,118,110,0.14);box-shadow:0 8px 24px -16px rgba(15,23,42,0.22);">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;">
+        <span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:11.5px;font-weight:700;letter-spacing:0.03em;text-transform:uppercase;color:${branchAccent};background:${branchBg};border:1px solid ${branchBorder};white-space:nowrap;">
+          <span style="width:7px;height:7px;border-radius:999px;background:${branchAccent};display:inline-block;"></span>
+          ${hospCode} · ${branchName}
+        </span>
+        <div class="section-heading-teal" style="margin-bottom:0;display:flex;align-items:center;gap:10px;min-width:0;">
+          <span class="teal-bar" style="height:22px;border-radius:999px;"></span>
+          <h2 style="margin:0;font-size:1.15rem;font-weight:700;letter-spacing:-0.015em;color:#0f172a;line-height:1.25;">CRM Leads — Meta Ads</h2>
+        </div>
       </div>
-      <button class="sar-btn sar-btn-sm" id="btnRefreshCrmLeads">↻ Refresh</button>
+      <button class="sar-btn sar-btn-sm" id="btnRefreshCrmLeads" style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;font-weight:600;border:1px solid rgba(15,118,110,0.24);background:#ffffff;color:#0f766e;box-shadow:0 2px 6px rgba(15,23,42,0.06);cursor:pointer;white-space:nowrap;">↻ Refresh</button>
     </div>
     <div id="crmLeadsPanelBody"></div>
   `;
@@ -2075,6 +2089,7 @@ function updateLoginLogoByBranch(val) {
 function clearUserDataAndDOM() {
   if (typeof document !== "undefined" && document.body) {
     document.body.classList.remove("admin-only-mode");
+    document.body.classList.remove("santasa-exec-mode");
   }
   currentUser = null;
   currentHospital = "SSM";

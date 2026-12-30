@@ -186,7 +186,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
     .filter(isMetaLead)
     .filter((l) => (lockedBranch || _metaState.branchFilter) === "ALL" || String(l.hospital_code || "").toUpperCase() === (lockedBranch || _metaState.branchFilter));
 
-  const q = String(search || _metaState.search || "").trim().toLowerCase();
+  const q = String(_metaState.search || search || "").trim().toLowerCase();
   const searched = q
     ? metaLeads.filter((l) =>
         `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""}`
@@ -204,6 +204,8 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
   const recordedCount = metaLeads.filter((l) => getCalls(l).some((c) => Boolean(c.recording_url))).length;
   const bookedCount = metaLeads.filter(isBookedLead).length;
   const convertedCount = metaLeads.filter(isConvertedLead).length;
+  const followupCount = metaLeads.filter((l) => Boolean(l.next_followup_at) && !isConvertedLead(l)).length;
+  const uncalledCount = Math.max(0, totalMeta - calledCount);
 
   // Apply chip filter for list
   const displayed = searched.filter((l) => {
@@ -261,151 +263,391 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
         const convTag = isConvertedLead(l)
           ? `<span class="badge-pill converted">✅ ${esc(l.conversion_status || "Converted")}</span>`
           : "";
+        const searchBlob = `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""}`.toLowerCase();
 
         return `
-        <div class="content-card" style="padding:14px;margin-bottom:10px;border-left:4px solid ${hCode === "SMH" ? "#6366f1" : "#0d9488"};">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
-            <div>
-              <span class="tenant-pill ${hCode === "SMH" ? "smh" : "shh"}">${hCode}</span>
-              <strong style="font-size:15px;margin-left:4px;">${esc(l.patient_name || "Meta Lead")}</strong>
-              ${l.external_lead_id ? `<span style="font-size:11px;color:#64748b;margin-left:6px;">#${esc(l.external_lead_id)}</span>` : ""}
-              <div style="font-size:12px;color:#475569;margin-top:4px;">
-                <span style="font-family:monospace;font-weight:700;">${esc(p10)}</span>
-                ${l.city ? ` • ${esc(l.city)}` : ""}
-                ${l.age ? ` • Age ${esc(l.age)}` : ""}
-                ${l.years_of_marriage ? ` • Married ${esc(l.years_of_marriage)}` : ""}
+        <article class="content-card ma-lead-card ma-branch-${hCode === "SMH" ? "smh" : "shh"}" data-search-text="${esc(searchBlob)}">
+          <div class="ma-lead-top">
+            <div class="ma-lead-identity">
+              <div class="ma-lead-title-row">
+                <span class="tenant-pill ${hCode === "SMH" ? "smh" : "shh"}">${hCode}</span>
+                <strong class="ma-lead-name">${esc(l.patient_name || "Meta Lead")}</strong>
+                ${l.external_lead_id ? `<span class="ma-lead-id">#${esc(l.external_lead_id)}</span>` : ""}
+              </div>
+              <div class="ma-lead-sub">
+                <span class="ma-phone-mono">${esc(p10)}</span>
+                ${l.city ? `<span class="ma-dot">•</span><span>${esc(l.city)}</span>` : ""}
+                ${l.age ? `<span class="ma-dot">•</span><span>Age ${esc(l.age)}</span>` : ""}
+                ${l.years_of_marriage ? `<span class="ma-dot">•</span><span>Married ${esc(l.years_of_marriage)}</span>` : ""}
               </div>
             </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <div class="ma-lead-badges">
               ${slaTag}
               <span class="badge-pill in-progress">${esc(l.lead_status || "New")}</span>
               ${convTag}
             </div>
           </div>
 
-          <div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:#334155;margin-top:8px;">
-            <span><strong>Treatment:</strong> ${esc(l.treatment || "—")}</span>
-            <span><strong>Received:</strong> ${esc(formatShortDate(l.created_at))}</span>
-            <span><strong>Follow-up:</strong> ${esc(formatShortDate(l.next_followup_at))}</span>
-            <span><strong>Consult:</strong> ${esc(formatShortDate(l.consultation_date))}</span>
-            <span><strong>Telecaller:</strong> ${esc(l.assigned_to_email || l.telecalling_name || "Unassigned")}</span>
+          <div class="ma-info-grid">
+            <div class="ma-info-cell">
+              <span class="ma-info-label">Treatment</span>
+              <span class="ma-info-val">${esc(l.treatment || "—")}</span>
+            </div>
+            <div class="ma-info-cell">
+              <span class="ma-info-label">Received</span>
+              <span class="ma-info-val">${esc(formatShortDate(l.created_at))}</span>
+            </div>
+            <div class="ma-info-cell">
+              <span class="ma-info-label">Follow-up</span>
+              <span class="ma-info-val">${esc(formatShortDate(l.next_followup_at))}</span>
+            </div>
+            <div class="ma-info-cell">
+              <span class="ma-info-label">Consultation</span>
+              <span class="ma-info-val">${esc(formatShortDate(l.consultation_date))}</span>
+            </div>
+            <div class="ma-info-cell">
+              <span class="ma-info-label">Telecaller</span>
+              <span class="ma-info-val">${esc(l.assigned_to_email || l.telecalling_name || "Unassigned")}</span>
+            </div>
           </div>
 
           ${(l.next_action || l.patient_response) ? `
-          <div style="font-size:12px;background:#f8fafc;border-radius:8px;padding:6px 10px;margin-top:8px;color:#334155;">
-            ${l.next_action ? `<strong>Next Action:</strong> ${esc(l.next_action)}` : ""}
-            ${l.next_action && l.patient_response ? " • " : ""}
-            ${l.patient_response ? `<strong>Response:</strong> ${esc(l.patient_response)}` : ""}
+          <div class="ma-note-box">
+            ${l.next_action ? `<div><span class="ma-note-k">Next Action:</span> ${esc(l.next_action)}</div>` : ""}
+            ${l.patient_response ? `<div><span class="ma-note-k">Response:</span> ${esc(l.patient_response)}</div>` : ""}
           </div>` : ""}
 
           ${recCall ? `
-          <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#f0fdfa;padding:6px 10px;border-radius:8px;border:1px solid #99f6e4;">
-            <span style="font-size:11.5px;font-weight:700;color:#0f766e;">🎙 Recording (${recCall.duration || 0}s):</span>
-            <audio class="sar-audio-player" controls preload="none" src="${esc(recCall.recording_url)}" style="height:28px;max-width:240px;"></audio>
+          <div class="ma-audio-box">
+            <div class="ma-audio-meta">
+              <span class="ma-audio-icon">🎙</span>
+              <span>Call Recording</span>
+              <span class="ma-audio-dur">${Number(recCall.duration || 0)}s</span>
+            </div>
+            <audio class="sar-audio-player ma-audio-el" controls preload="none" src="${esc(recCall.recording_url)}"></audio>
           </div>` : ""}
 
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-            <a class="sar-btn sar-btn-sm sar-btn-dial" href="tel:+91${esc(p10)}">📞 Call</a>
-            <button class="sar-btn sar-btn-sm sar-btn-wa ma-act-wa" data-phone="${esc(p10)}" data-name="${esc(l.patient_name || "Patient")}" data-hosp="${hCode}">💬 WhatsApp</button>
-            <button class="sar-btn sar-btn-sm sar-btn-primary ma-act-edit" data-id="${esc(l.id)}">✏ Quick Update</button>
+          <div class="ma-actions">
+            <a class="sar-btn sar-btn-sm sar-btn-dial ma-act-btn" href="tel:+91${esc(p10)}">📞 Call</a>
+            <button class="sar-btn sar-btn-sm sar-btn-wa ma-act-btn ma-act-wa" data-phone="${esc(p10)}" data-name="${esc(l.patient_name || "Patient")}" data-hosp="${hCode}">💬 WhatsApp</button>
+            <button class="sar-btn sar-btn-sm sar-btn-primary ma-act-btn ma-act-edit" data-id="${esc(l.id)}">✏ Quick Update</button>
           </div>
-        </div>`;
+        </article>`;
       }).join("")
-    : `<div class="content-card" style="text-align:center;color:#64748b;padding:2rem;">No Santasa Meta Ads leads match this filter yet. Click <strong>📥 Import Excel / CSV</strong> to upload leads.</div>`;
+    : `<div class="content-card ma-empty-state"><div class="ma-empty-icon">📭</div><div class="ma-empty-title">No matching Meta Ads leads</div><div class="ma-empty-sub">Try clearing your filter or click <strong>📥 Import Excel / CSV</strong> to upload leads.</div></div>`;
 
   const editModalHtml = editLead ? `
-    <div class="content-card" style="border:2px solid #0891b2;margin-bottom:14px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-        <h3 style="margin:0;font-size:15px;">✏ Update Meta Lead: ${esc(editLead.patient_name)} (${esc(core10(editLead.primary_phone))})</h3>
-        <button id="maEditClose" class="sar-btn sar-btn-sm">✕ Close</button>
+    <div class="content-card ma-drawer-card">
+      <div class="ma-drawer-head">
+        <div>
+          <span class="ma-drawer-kicker">Quick Update</span>
+          <h3 class="ma-drawer-title">${esc(editLead.patient_name || "Meta Lead")} <span class="ma-phone-mono">(${esc(core10(editLead.primary_phone))})</span></h3>
+        </div>
+        <button id="maEditClose" class="sar-btn sar-btn-sm ma-pill-btn">✕ Close</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
-        <input id="maEdStatus" class="hummatic-input" placeholder="Lead Status" value="${esc(editLead.lead_status || "")}" />
-        <input id="maEdTreat" class="hummatic-input" placeholder="Treatment Interested" value="${esc(editLead.treatment || "")}" />
-        <input id="maEdCity" class="hummatic-input" placeholder="City" value="${esc(editLead.city || "")}" />
-        <input id="maEdAge" type="number" class="hummatic-input" placeholder="Age" value="${esc(editLead.age || "")}" />
-        <input id="maEdMarried" class="hummatic-input" placeholder="Years of Marriage" value="${esc(editLead.years_of_marriage || "")}" />
-        <input id="maEdConsult" type="date" class="hummatic-input" title="Consultation Date" value="${editLead.consultation_date ? String(editLead.consultation_date).slice(0, 10) : ""}" />
-        <input id="maEdFollowup" type="date" class="hummatic-input" title="Follow-up Date" value="${editLead.next_followup_at ? String(editLead.next_followup_at).slice(0, 10) : ""}" />
-        <input id="maEdNextAct" class="hummatic-input" placeholder="Next Action" value="${esc(editLead.next_action || "")}" />
-        <input id="maEdConv" class="hummatic-input" placeholder="Conversion (Yes/No/IVF)" value="${esc(editLead.conversion_status || "")}" />
+      <div class="ma-drawer-grid">
+        <label class="ma-field"><span>Lead Status</span><input id="maEdStatus" class="hummatic-input" placeholder="e.g. Follow-up, Booked" value="${esc(editLead.lead_status || "")}" /></label>
+        <label class="ma-field"><span>Treatment Interested</span><input id="maEdTreat" class="hummatic-input" placeholder="e.g. IVF, IUI, Laparoscopy" value="${esc(editLead.treatment || "")}" /></label>
+        <label class="ma-field"><span>City</span><input id="maEdCity" class="hummatic-input" placeholder="City" value="${esc(editLead.city || "")}" /></label>
+        <label class="ma-field"><span>Age</span><input id="maEdAge" type="number" class="hummatic-input" placeholder="Age" value="${esc(editLead.age || "")}" /></label>
+        <label class="ma-field"><span>Years of Marriage</span><input id="maEdMarried" class="hummatic-input" placeholder="e.g. 3 yrs" value="${esc(editLead.years_of_marriage || "")}" /></label>
+        <label class="ma-field"><span>Consultation Date</span><input id="maEdConsult" type="date" class="hummatic-input" title="Consultation Date" value="${editLead.consultation_date ? String(editLead.consultation_date).slice(0, 10) : ""}" /></label>
+        <label class="ma-field"><span>Follow-up Date</span><input id="maEdFollowup" type="date" class="hummatic-input" title="Follow-up Date" value="${editLead.next_followup_at ? String(editLead.next_followup_at).slice(0, 10) : ""}" /></label>
+        <label class="ma-field"><span>Next Action</span><input id="maEdNextAct" class="hummatic-input" placeholder="Next Action" value="${esc(editLead.next_action || "")}" /></label>
+        <label class="ma-field"><span>Conversion Status</span><input id="maEdConv" class="hummatic-input" placeholder="Yes / No / IVF" value="${esc(editLead.conversion_status || "")}" /></label>
       </div>
-      <textarea id="maEdResp" class="hummatic-textarea" rows="2" placeholder="Patient Response / Notes" style="margin-top:8px;">${esc(editLead.patient_response || "")}</textarea>
-      <div style="margin-top:10px;display:flex;gap:8px;">
+      <label class="ma-field" style="margin-top:10px;">
+        <span>Patient Response / Notes</span>
+        <textarea id="maEdResp" class="hummatic-textarea" rows="2" placeholder="Record call outcome or remarks...">${esc(editLead.patient_response || "")}</textarea>
+      </label>
+      <div class="ma-drawer-foot">
         <button id="maEditSave" class="sar-btn sar-btn-primary" data-id="${esc(editLead.id)}">💾 Save Update</button>
         <button id="maEditCancel" class="sar-btn">Cancel</button>
       </div>
     </div>` : "";
 
+  const calledPct = totalMeta ? Math.round((calledCount / totalMeta) * 100) : 0;
+  const convPct = totalMeta ? Math.round((convertedCount / totalMeta) * 100) : 0;
+
   return `
-    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-bottom:12px;">
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+  <section class="ma-panel">
+    <style id="ma-ui-styles">
+      .ma-panel { display: flex; flex-direction: column; gap: 14px; }
+      .ma-toolbar {
+        display: flex; flex-wrap: wrap; gap: 10px;
+        justify-content: space-between; align-items: center;
+        background: rgba(255,255,255,0.82);
+        backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(148,163,184,0.24);
+        border-radius: 14px; padding: 10px 12px;
+        box-shadow: 0 2px 10px rgba(15,23,42,0.04);
+      }
+      .ma-toolbar-left, .ma-toolbar-right {
+        display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      }
+      .ma-branch-select { width: 178px; border-radius: 999px; font-size: 12.5px; font-weight: 600; padding: 6px 12px; }
+      .ma-branch-lock { padding: 6px 12px; font-size: 12px; border-radius: 999px; }
+      .ma-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      .ma-chip {
+        border-radius: 999px !important; padding: 5px 12px !important;
+        font-size: 12px !important; font-weight: 600 !important;
+        border: 1px solid rgba(148,163,184,0.32) !important;
+        background: #f8fafc !important; color: #334155 !important;
+        transition: all 0.16s ease !important;
+        cursor: pointer; white-space: nowrap;
+      }
+      .ma-chip:hover { border-color: #0d9488 !important; color: #0f766e !important; background: #f0fdfa !important; }
+      .ma-chip.active {
+        background: linear-gradient(135deg, #0f766e, #0891b2) !important;
+        border-color: transparent !important; color: #ffffff !important;
+        box-shadow: 0 3px 10px rgba(13,148,136,0.26);
+      }
+      .ma-chip-count { opacity: 0.85; font-variant-numeric: tabular-nums; margin-left: 2px; }
+      .ma-search-wrap { position: relative; display: flex; align-items: center; }
+      .ma-search-icon { position: absolute; left: 10px; font-size: 12px; color: #64748b; pointer-events: none; }
+      .ma-search-input {
+        width: 210px; max-width: 100%; border-radius: 999px !important;
+        padding: 6px 28px 6px 28px !important; font-size: 12.5px !important;
+        background: #f8fafc !important; border: 1px solid rgba(148,163,184,0.34) !important;
+      }
+      .ma-search-input:focus { background: #ffffff !important; border-color: #0891b2 !important; outline: none; box-shadow: 0 0 0 3px rgba(8,145,178,0.12); }
+      .ma-search-clear {
+        position: absolute; right: 6px; border: none; background: transparent;
+        color: #64748b; font-size: 12px; cursor: pointer; padding: 2px 5px; border-radius: 999px;
+      }
+      .ma-search-clear:hover { background: #e2e8f0; color: #0f172a; }
+      .ma-kpi-strip {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px; margin: 0 !important;
+      }
+      .ma-kpi-strip .sar-kpi-card {
+        background: rgba(255,255,255,0.9);
+        backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(148,163,184,0.22);
+        border-radius: 12px; padding: 12px 14px;
+        border-top: 3px solid #94a3b8; border-left: none;
+        box-shadow: 0 2px 8px rgba(15,23,42,0.035);
+        transition: transform 0.16s ease, box-shadow 0.16s ease;
+      }
+      .ma-kpi-strip .sar-kpi-card:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(15,23,42,0.07); }
+      .ma-kpi-strip .sar-kpi-card.in { border-top-color: #6366f1; }
+      .ma-kpi-strip .sar-kpi-card.out { border-top-color: #0284c7; }
+      .ma-kpi-strip .sar-kpi-card.done { border-top-color: #0d9488; }
+      .ma-kpi-strip .sar-kpi-card.fup { border-top-color: #d97706; }
+      .ma-kpi-strip .sar-kpi-card.miss { border-top-color: #16a34a; }
+      .ma-kpi-strip .sar-kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+      .ma-kpi-strip .sar-kpi-val { font-size: 22px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; margin-top: 2px; line-height: 1.2; }
+      .ma-kpi-strip .sar-kpi-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; }
+      .ma-import-card {
+        border: 1px solid rgba(8,145,178,0.28); border-top: 3px solid #0891b2;
+        border-radius: 14px; padding: 14px 16px;
+        background: linear-gradient(180deg, rgba(240,249,255,0.72), rgba(255,255,255,0.96));
+        box-shadow: 0 6px 20px rgba(8,145,178,0.08);
+      }
+      .ma-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+      .ma-card-title { margin: 0; font-size: 13.5px; font-weight: 700; color: #0f172a; }
+      .ma-import-sub { font-size: 12px; color: #475569; margin: 0 0 10px; line-height: 1.45; }
+      .ma-import-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+      .ma-file-label {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 6px 12px; border-radius: 10px;
+        background: #ffffff; border: 1px dashed rgba(8,145,178,0.45);
+        font-size: 12px; color: #0f172a; cursor: pointer;
+      }
+      .ma-drawer-card {
+        border: 1.5px solid #0891b2; border-radius: 14px; padding: 16px;
+        background: linear-gradient(180deg, #f0fdfa 0%, #ffffff 34%);
+        box-shadow: 0 10px 26px rgba(8,145,178,0.12);
+      }
+      .ma-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+      .ma-drawer-kicker { display: inline-block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #0f766e; margin-bottom: 2px; }
+      .ma-drawer-title { margin: 0; font-size: 15.5px; font-weight: 700; color: #0f172a; }
+      .ma-drawer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+      .ma-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 600; color: #475569; }
+      .ma-field .hummatic-input, .ma-field .hummatic-textarea { font-weight: 500; color: #0f172a; border-radius: 9px; }
+      .ma-drawer-foot { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .ma-insights-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+      .ma-insight-card {
+        padding: 14px; border-radius: 14px;
+        background: rgba(255,255,255,0.88);
+        border: 1px solid rgba(148,163,184,0.22);
+        box-shadow: 0 2px 10px rgba(15,23,42,0.035);
+      }
+      .ma-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .ma-score-table { font-size: 12px; margin: 0; min-width: 320px; }
+      .ma-score-table th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+      .ma-score-table td { font-variant-numeric: tabular-nums; }
+      .ma-tag-group { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+      .ma-tag-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; margin-bottom: 4px; }
+      .ma-tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+      .ma-tag-pill {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+        background: #f1f5f9; color: #1e293b; border: 1px solid #e2e8f0;
+      }
+      .ma-tag-pill strong { color: #0f766e; font-variant-numeric: tabular-nums; }
+      .ma-leads-list { display: flex; flex-direction: column; gap: 10px; }
+      .ma-lead-card {
+        padding: 14px 16px; margin: 0; border-radius: 14px;
+        background: rgba(255,255,255,0.92);
+        backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(148,163,184,0.24);
+        border-left: 4px solid #0d9488;
+        box-shadow: 0 2px 10px rgba(15,23,42,0.035);
+        transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+      }
+      .ma-lead-card:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(15,23,42,0.07); }
+      .ma-lead-card.ma-branch-smh { border-left-color: #6366f1; }
+      .ma-lead-card.ma-branch-shh { border-left-color: #0d9488; }
+      .ma-lead-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+      .ma-lead-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .ma-lead-name { font-size: 15px; font-weight: 700; color: #0f172a; }
+      .ma-lead-id { font-size: 11px; color: #64748b; font-family: var(--font-mono, monospace); background: #f1f5f9; padding: 1px 6px; border-radius: 6px; }
+      .ma-lead-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; color: #475569; margin-top: 4px; }
+      .ma-phone-mono { font-family: var(--font-mono, monospace); font-weight: 700; color: #0f172a; letter-spacing: 0.01em; }
+      .ma-dot { color: #94a3b8; }
+      .ma-lead-badges { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+      .ma-info-grid {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+        gap: 8px; margin-top: 10px; padding: 9px 10px;
+        background: #f8fafc; border: 1px solid #eef2f6; border-radius: 10px;
+      }
+      .ma-info-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .ma-info-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+      .ma-info-val { font-size: 12px; font-weight: 600; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ma-note-box {
+        display: flex; flex-direction: column; gap: 3px;
+        font-size: 12px; color: #334155;
+        background: #fffbeb; border: 1px solid #fde68a;
+        border-radius: 10px; padding: 7px 10px; margin-top: 9px;
+      }
+      .ma-note-k { font-weight: 700; color: #92400e; }
+      .ma-audio-box {
+        margin-top: 9px; padding: 8px 11px; border-radius: 10px;
+        background: linear-gradient(90deg, #f0fdfa, #f8fafc);
+        border: 1px solid #99f6e4;
+        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      }
+      .ma-audio-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: #0f766e; white-space: nowrap; }
+      .ma-audio-dur { background: #ccfbf1; color: #115e59; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+      .ma-audio-el { height: 30px; flex: 1; min-width: 190px; max-width: 320px; }
+      .ma-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 11px; }
+      .ma-act-btn {
+        min-height: 34px; padding: 6px 13px !important; border-radius: 10px !important;
+        font-weight: 600 !important; font-size: 12.5px !important;
+        display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+        text-decoration: none;
+      }
+      .ma-empty-state { text-align: center; padding: 2.5rem 1.5rem; color: #475569; border-radius: 14px; }
+      .ma-empty-icon { font-size: 28px; margin-bottom: 6px; }
+      .ma-empty-title { font-size: 14px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+      .ma-empty-sub { font-size: 12.5px; color: #64748b; }
+      .ma-list-meta { font-size: 11.5px; font-weight: 600; color: #64748b; display: flex; justify-content: space-between; align-items: center; padding: 0 2px; }
+      .ma-btn-round { border-radius: 10px !important; font-weight: 600 !important; }
+      @media (max-width: 640px) {
+        .ma-toolbar { padding: 10px; }
+        .ma-toolbar-left, .ma-toolbar-right { width: 100%; }
+        .ma-branch-select, .ma-search-wrap, .ma-search-input { width: 100%; }
+        .ma-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .ma-kpi-strip .sar-kpi-card:last-child { grid-column: span 2; }
+        .ma-info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .ma-actions { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 6px; }
+        .ma-act-btn { padding: 7px 6px !important; font-size: 12px !important; }
+        .ma-audio-el { max-width: 100%; width: 100%; }
+      }
+    </style>
+
+    <div class="ma-toolbar">
+      <div class="ma-toolbar-left">
         ${lockedBranch
-          ? `<span class="tenant-pill ${lockedBranch === "SMH" ? "smh" : "shh"}" style="padding:6px 10px;">${lockedBranch === "SMH" ? "SMH — Mysore" : "SHH — Hassan"}</span>`
-          : `<select id="maBranchFilter" class="hummatic-select" style="width:170px;">
+          ? `<span class="tenant-pill ${lockedBranch === "SMH" ? "smh" : "shh"} ma-branch-lock">${lockedBranch === "SMH" ? "SMH — Mysore" : "SHH — Hassan"}</span>`
+          : `<select id="maBranchFilter" class="hummatic-select ma-branch-select">
               <option value="ALL" ${_metaState.branchFilter === "ALL" ? "selected" : ""}>All Santasa (SMH + SHH)</option>
               <option value="SMH" ${_metaState.branchFilter === "SMH" ? "selected" : ""}>SMH — Mysore</option>
               <option value="SHH" ${_metaState.branchFilter === "SHH" ? "selected" : ""}>SHH — Hassan</option>
             </select>`}
-        <button class="sar-tab-btn ${_metaState.chipFilter === "all" ? "active" : ""}" data-ma-chip="all">All (${totalMeta})</button>
-        <button class="sar-tab-btn ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">🔥 Uncalled (${totalMeta - calledCount})</button>
-        <button class="sar-tab-btn ${_metaState.chipFilter === "followup" ? "active" : ""}" data-ma-chip="followup">📅 Follow-up</button>
-        <button class="sar-tab-btn ${_metaState.chipFilter === "booked" ? "active" : ""}" data-ma-chip="booked">Booked (${bookedCount})</button>
-        <button class="sar-tab-btn ${_metaState.chipFilter === "converted" ? "active" : ""}" data-ma-chip="converted">Converted (${convertedCount})</button>
+        <div class="ma-chip-row" role="tablist" aria-label="Filter Meta leads">
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "all" ? "active" : ""}" data-ma-chip="all">All <span class="ma-chip-count">(${totalMeta})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">🔥 Uncalled <span class="ma-chip-count">(${uncalledCount})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "followup" ? "active" : ""}" data-ma-chip="followup">📅 Follow-up <span class="ma-chip-count">(${followupCount})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "booked" ? "active" : ""}" data-ma-chip="booked">Booked <span class="ma-chip-count">(${bookedCount})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "converted" ? "active" : ""}" data-ma-chip="converted">Converted <span class="ma-chip-count">(${convertedCount})</span></button>
+        </div>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button id="maToggleImportBtn" class="sar-btn sar-btn-primary">📥 Import Excel / CSV</button>
-        <button id="maExportCsvBtn" class="sar-btn">⬇ Export 15-Col CSV</button>
+      <div class="ma-toolbar-right">
+        <div class="ma-search-wrap">
+          <span class="ma-search-icon" aria-hidden="true">🔍</span>
+          <input id="maSearchInput" type="search" class="hummatic-input ma-search-input" placeholder="Search name, phone, city..." value="${esc(_metaState.search || "")}" autocomplete="off" />
+          <button id="maSearchClear" type="button" class="ma-search-clear ${_metaState.search ? "" : "hidden"}" aria-label="Clear search">✕</button>
+        </div>
+        <button id="maToggleImportBtn" class="sar-btn sar-btn-primary ma-btn-round">📥 Import Excel / CSV</button>
+        <button id="maExportCsvBtn" class="sar-btn ma-btn-round">⬇ Export 15-Col CSV</button>
       </div>
     </div>
 
-    <div id="maImportBox" class="content-card ${_metaState.showImporter ? "" : "hidden"}" style="margin-bottom:14px;border-left:4px solid #0891b2;">
-      <h3 style="margin:0 0 6px;font-size:14px;">📥 Import Santasa Meta Ads Sheet (SMH / SHH Only — Zero Duplicates)</h3>
-      <p style="font-size:12px;color:#64748b;margin:0 0 8px;">Upload a <code>.csv</code> file or copy-paste directly from Excel / Google Sheets (supports all 15 columns including <em>Patient Responce</em> &amp; <em>Coversion</em>).</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
-        <select id="maImportBranch" class="hummatic-select" style="width:220px;">
+    <div id="maImportBox" class="content-card ma-import-card ${_metaState.showImporter ? "" : "hidden"}">
+      <div class="ma-card-head">
+        <h3 class="ma-card-title">📥 Import Santasa Meta Ads Sheet <span style="font-weight:500;color:#64748b;">(SMH / SHH Only — Zero Duplicates)</span></h3>
+      </div>
+      <p class="ma-import-sub">Upload a <code>.csv</code> file or copy-paste directly from Excel / Google Sheets (supports all 15 columns including <em>Patient Responce</em> &amp; <em>Coversion</em>).</p>
+      <div class="ma-import-controls">
+        <select id="maImportBranch" class="hummatic-select" style="width:230px;border-radius:9px;">
           <option value="AUTO">Auto-Route by City (SMH / SHH)</option>
           <option value="SMH">Force SMH — Mysore (round-robin)</option>
           <option value="SHH">Force SHH — Hassan</option>
         </select>
-        <input type="file" id="maImportFile" accept=".csv,.tsv,.txt" style="font-size:12px;" />
+        <label class="ma-file-label">
+          <span>📎 Choose CSV / TSV</span>
+          <input type="file" id="maImportFile" accept=".csv,.tsv,.txt" style="font-size:12px;max-width:190px;" />
+        </label>
       </div>
-      <textarea id="maImportPaste" class="hummatic-textarea" rows="4" placeholder="Paste rows with headers from Excel / Google Sheets here..."></textarea>
-      <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <button id="maRunImportBtn" class="sar-btn sar-btn-primary">🚀 Import Leads Now</button>
-        <button id="maCloseImportBtn" class="sar-btn">Cancel</button>
+      <textarea id="maImportPaste" class="hummatic-textarea" rows="4" placeholder="Paste rows with headers from Excel / Google Sheets here..." style="border-radius:10px;font-family:var(--font-mono,monospace);font-size:12px;"></textarea>
+      <div class="ma-drawer-foot">
+        <button id="maRunImportBtn" class="sar-btn sar-btn-primary ma-btn-round">🚀 Import Leads Now</button>
+        <button id="maCloseImportBtn" class="sar-btn ma-btn-round">Cancel</button>
         <span id="maImportStatus" style="font-size:12px;font-weight:600;color:#0f766e;"></span>
       </div>
     </div>
 
-    <div class="sar-kpi-grid" style="margin-bottom:14px;">
-      <div class="sar-kpi-card in"><div class="sar-kpi-label">Meta Leads</div><div class="sar-kpi-val">${totalMeta}</div><div class="sar-kpi-sub">SHH + SMH</div></div>
-      <div class="sar-kpi-card out"><div class="sar-kpi-label">Called</div><div class="sar-kpi-val">${calledCount}</div><div class="sar-kpi-sub">${totalMeta ? Math.round((calledCount / totalMeta) * 100) : 0}% attempted</div></div>
+    <div class="sar-kpi-grid ma-kpi-strip">
+      <div class="sar-kpi-card in"><div class="sar-kpi-label">Meta Leads</div><div class="sar-kpi-val">${totalMeta}</div><div class="sar-kpi-sub">${lockedBranch ? lockedBranch : "SHH + SMH"}</div></div>
+      <div class="sar-kpi-card out"><div class="sar-kpi-label">Called</div><div class="sar-kpi-val">${calledCount}</div><div class="sar-kpi-sub">${calledPct}% attempted</div></div>
       <div class="sar-kpi-card done"><div class="sar-kpi-label">Connected / Rec</div><div class="sar-kpi-val">${connectedCount} / ${recordedCount}</div><div class="sar-kpi-sub">With audio</div></div>
       <div class="sar-kpi-card fup"><div class="sar-kpi-label">Consult Booked</div><div class="sar-kpi-val">${bookedCount}</div><div class="sar-kpi-sub">Scheduled</div></div>
-      <div class="sar-kpi-card miss"><div class="sar-kpi-label">Converted</div><div class="sar-kpi-val">${convertedCount}</div><div class="sar-kpi-sub">${totalMeta ? Math.round((convertedCount / totalMeta) * 100) : 0}% conversion</div></div>
+      <div class="sar-kpi-card miss"><div class="sar-kpi-label">Converted</div><div class="sar-kpi-val">${convertedCount}</div><div class="sar-kpi-sub">${convPct}% conversion</div></div>
     </div>
 
     ${editModalHtml}
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:14px;">
-      <div class="content-card" style="padding:12px;">
-        <h3 style="margin:0 0 8px;font-size:13px;">🏆 Telecaller Scorecard</h3>
+    <div class="ma-insights-grid">
+      <div class="content-card ma-insight-card">
+        <div class="ma-card-head"><h3 class="ma-card-title">🏆 Telecaller Scorecard</h3></div>
         ${leaderboardRows.length
-          ? `<table class="hummatic-table" style="font-size:12px;"><thead><tr><th>Executive</th><th>Leads</th><th>Called</th><th>Rec</th><th>Conv</th></tr></thead><tbody>${leaderboardRows.map((r) => `<tr><td>${esc(r.exec)}</td><td>${r.assigned}</td><td>${r.called}</td><td>${r.recorded}</td><td><strong>${r.converted}</strong></td></tr>`).join("")}</tbody></table>`
+          ? `<div class="ma-table-wrap"><table class="hummatic-table ma-score-table"><thead><tr><th>Executive</th><th>Leads</th><th>Called</th><th>Rec</th><th>Conv</th></tr></thead><tbody>${leaderboardRows.map((r) => `<tr><td>${esc(r.exec)}</td><td>${r.assigned}</td><td>${r.called}</td><td>${r.recorded}</td><td><strong>${r.converted}</strong></td></tr>`).join("")}</tbody></table></div>`
           : `<div style="font-size:12px;color:#94a3b8;">No leads assigned yet.</div>`}
       </div>
-      <div class="content-card" style="padding:12px;">
-        <h3 style="margin:0 0 8px;font-size:13px;">📍 Top Cities &amp; Treatments</h3>
-        <div style="font-size:12px;color:#334155;">
-          <div style="margin-bottom:6px;"><strong>Cities:</strong> ${topCities.map(([k, v]) => `${esc(k)} (${v})`).join(", ") || "—"}</div>
-          <div><strong>Treatments:</strong> ${topTreatments.map(([k, v]) => `${esc(k)} (${v})`).join(", ") || "—"}</div>
+      <div class="content-card ma-insight-card">
+        <div class="ma-card-head"><h3 class="ma-card-title">📍 Top Cities &amp; Treatments</h3></div>
+        <div class="ma-tag-group">
+          <div>
+            <div class="ma-tag-label">Cities</div>
+            <div class="ma-tag-list">${topCities.map(([k, v]) => `<span class="ma-tag-pill">${esc(k)} <strong>${v}</strong></span>`).join("") || `<span style="font-size:12px;color:#94a3b8;">—</span>`}</div>
+          </div>
+          <div>
+            <div class="ma-tag-label">Treatments</div>
+            <div class="ma-tag-list">${topTreatments.map(([k, v]) => `<span class="ma-tag-pill">${esc(k)} <strong>${v}</strong></span>`).join("") || `<span style="font-size:12px;color:#94a3b8;">—</span>`}</div>
+          </div>
         </div>
       </div>
     </div>
 
-    <div>${cardsHtml}</div>
-  `;
+    <div class="ma-list-meta">
+      <span id="maVisibleCount">Showing ${Math.min(displayed.length, 100)} of ${displayed.length} lead${displayed.length === 1 ? "" : "s"}</span>
+      ${displayed.length > 100 ? `<span>Latest 100 displayed</span>` : ""}
+    </div>
+
+    <div class="ma-leads-list">${cardsHtml}</div>
+  </section>`;
 }
 
 export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch = null, onRefresh, onToast, onWhatsApp }) {
@@ -422,6 +664,44 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
       _metaState.chipFilter = btn.getAttribute("data-ma-chip") || "all";
       if (onRefresh) onRefresh(false);
     });
+  });
+
+  const applyLiveSearch = (val) => {
+    _metaState.search = val;
+    const term = String(val || "").trim().toLowerCase();
+    const clearBtn = bodyEl.querySelector("#maSearchClear");
+    if (clearBtn) clearBtn.classList.toggle("hidden", !term);
+    let visible = 0;
+    bodyEl.querySelectorAll(".ma-lead-card").forEach((card) => {
+      const hay = card.getAttribute("data-search-text") || "";
+      const show = !term || hay.includes(term);
+      card.style.display = show ? "" : "none";
+      if (show) visible++;
+    });
+    const countEl = bodyEl.querySelector("#maVisibleCount");
+    if (countEl) {
+      countEl.textContent = `Showing ${visible} lead${visible === 1 ? "" : "s"}${term ? " (filtered)" : ""}`;
+    }
+  };
+
+  bodyEl.querySelector("#maSearchInput")?.addEventListener("input", (e) => {
+    applyLiveSearch(e.target.value);
+  });
+
+  bodyEl.querySelector("#maSearchInput")?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.target.value = "";
+      applyLiveSearch("");
+    }
+  });
+
+  bodyEl.querySelector("#maSearchClear")?.addEventListener("click", () => {
+    const inp = bodyEl.querySelector("#maSearchInput");
+    if (inp) {
+      inp.value = "";
+      inp.focus();
+    }
+    applyLiveSearch("");
   });
 
   bodyEl.querySelector("#maToggleImportBtn")?.addEventListener("click", () => {
