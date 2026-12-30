@@ -177,12 +177,14 @@ function buildCallsMapByPhone(calls = []) {
   return map;
 }
 
-export function renderMetaAdsPanel({ leads = [], calls = [], search = "" } = {}) {
+export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forcedBranch = null } = {}) {
+  const lockedBranch = forcedBranch && (forcedBranch === "SHH" || forcedBranch === "SMH") ? forcedBranch : null;
+  if (lockedBranch) _metaState.branchFilter = lockedBranch;
   const callsMap = buildCallsMapByPhone(calls);
   const metaLeads = (leads || [])
     .filter(isSantasaLead)
     .filter(isMetaLead)
-    .filter((l) => _metaState.branchFilter === "ALL" || String(l.hospital_code || "").toUpperCase() === _metaState.branchFilter);
+    .filter((l) => (lockedBranch || _metaState.branchFilter) === "ALL" || String(l.hospital_code || "").toUpperCase() === (lockedBranch || _metaState.branchFilter));
 
   const q = String(search || _metaState.search || "").trim().toLowerCase();
   const searched = q
@@ -338,11 +340,13 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "" } = {})
   return `
     <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-bottom:12px;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-        <select id="maBranchFilter" class="hummatic-select" style="width:170px;">
-          <option value="ALL" ${_metaState.branchFilter === "ALL" ? "selected" : ""}>All Santasa (SMH + SHH)</option>
-          <option value="SMH" ${_metaState.branchFilter === "SMH" ? "selected" : ""}>SMH — Mysore</option>
-          <option value="SHH" ${_metaState.branchFilter === "SHH" ? "selected" : ""}>SHH — Hassan</option>
-        </select>
+        ${lockedBranch
+          ? `<span class="tenant-pill ${lockedBranch === "SMH" ? "smh" : "shh"}" style="padding:6px 10px;">${lockedBranch === "SMH" ? "SMH — Mysore" : "SHH — Hassan"}</span>`
+          : `<select id="maBranchFilter" class="hummatic-select" style="width:170px;">
+              <option value="ALL" ${_metaState.branchFilter === "ALL" ? "selected" : ""}>All Santasa (SMH + SHH)</option>
+              <option value="SMH" ${_metaState.branchFilter === "SMH" ? "selected" : ""}>SMH — Mysore</option>
+              <option value="SHH" ${_metaState.branchFilter === "SHH" ? "selected" : ""}>SHH — Hassan</option>
+            </select>`}
         <button class="sar-tab-btn ${_metaState.chipFilter === "all" ? "active" : ""}" data-ma-chip="all">All (${totalMeta})</button>
         <button class="sar-tab-btn ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">🔥 Uncalled (${totalMeta - calledCount})</button>
         <button class="sar-tab-btn ${_metaState.chipFilter === "followup" ? "active" : ""}" data-ma-chip="followup">📅 Follow-up</button>
@@ -404,7 +408,8 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "" } = {})
   `;
 }
 
-export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], onRefresh, onToast, onWhatsApp }) {
+export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch = null, onRefresh, onToast, onWhatsApp }) {
+  const lockedBranch = forcedBranch && (forcedBranch === "SHH" || forcedBranch === "SMH") ? forcedBranch : null;
   const notify = (msg, type = "info") => (onToast ? onToast(msg, type) : console.log(msg));
 
   bodyEl.querySelector("#maBranchFilter")?.addEventListener("change", (e) => {
@@ -455,7 +460,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], onRefresh, o
       if (statusEl) statusEl.textContent = `Importing ${i + 1}/${rows.length}...`;
       const { data, error } = await supabase.rpc("ingest_meta_lead", {
         ...r,
-        p_hospital_code: branchMode === "AUTO" ? null : branchMode,
+        p_hospital_code: lockedBranch || (branchMode === "AUTO" ? null : branchMode),
       });
       if (error || !data?.ok) failed++;
       else if (data.action === "created") created++;

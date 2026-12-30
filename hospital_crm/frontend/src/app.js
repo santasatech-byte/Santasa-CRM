@@ -19,6 +19,7 @@ import {
   setAdminData,
   renderUnifiedAdminCenter,
 } from "./admin_reports.js";
+import { renderMetaAdsPanel, bindMetaAdsEvents } from "./meta_ads.js";
 
 let currentUser    = null;   // profile row from profiles table
 let currentHospital = "SSM"; // "SSM" | "SHH" | "SMH" | "EDC"
@@ -349,6 +350,17 @@ function updateHospitalBranding(hospitalCode, hospitalName, executiveName) {
     profileRole.textContent = isAdmin ? "Super Admin" : "Executive";
   }
   const navAdmin = document.getElementById("navAdmin");
+  const navCrmLeads = document.getElementById("navCrmLeads");
+  const isSantasaExec = !isAdmin && (currentHospital === "SMH" || currentHospital === "SHH");
+  if (navCrmLeads) {
+    if (isSantasaExec) {
+      navCrmLeads.classList.remove("hidden");
+      navCrmLeads.style.setProperty("display", "inline-flex", "important");
+    } else {
+      navCrmLeads.classList.add("hidden");
+      navCrmLeads.style.setProperty("display", "none", "important");
+    }
+  }
   const dropdownAdminLink = document.getElementById("dropdownAdminLink");
   const adminTenantSwitcher = document.getElementById("adminTenantSwitcherSection");
 
@@ -478,6 +490,7 @@ function switchTab(targetTab) {
     calls: document.getElementById("callNotificationsView"),
     reviews: document.getElementById("reviewsView"),
     reminders: document.getElementById("remindersView"),
+    crmLeads: document.getElementById("crmLeadsView"),
     createLead: document.getElementById("createLeadView"),
     updateLead: document.getElementById("updateClientLeadView"),
     admin: document.getElementById("adminDashboardView")
@@ -524,6 +537,16 @@ function switchTab(targetTab) {
     if (views.updateLead) views.updateLead.classList.remove("hidden");
     const link = document.getElementById("navLeads");
     if (link) link.classList.add("active");
+  } else if (norm === "crmLeads") {
+    if (currentHospital !== "SMH" && currentHospital !== "SHH") {
+      showToast("CRM Leads is available only for Santasa branches (Mysore / Hassan).", "info");
+      switchTab("dashboard");
+      return;
+    }
+    if (views.crmLeads) views.crmLeads.classList.remove("hidden");
+    const link = document.getElementById("navCrmLeads");
+    if (link) link.classList.add("active");
+    loadCrmLeadsView();
   } else if (norm === "admin") {
     const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
   if (typeof document !== "undefined" && document.body) {
@@ -541,6 +564,54 @@ function switchTab(targetTab) {
     if (banner) banner.style.display = "none";
     loadAdminDashboardData();
   }
+}
+
+let _crmLeadsCache = { leads: [], calls: [] };
+
+async function loadCrmLeadsView(force = true) {
+  const container = document.getElementById("crmLeadsContainer");
+  if (!container) return;
+  const hospCode = currentHospital;
+  if (hospCode !== "SMH" && hospCode !== "SHH") return;
+
+  if (force) {
+    container.innerHTML = `<div class="content-card" style="text-align:center;color:#64748b;padding:2rem;">Loading ${hospCode} CRM Leads...</div>`;
+    const hospId = getHospitalId(hospCode);
+    const [leadsRes, callsRes] = await Promise.all([
+      supabase.from("leads").select("*").eq("hospital_code", hospCode).order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(1000),
+      supabase.from("calls").select("*").eq("hospital_id", hospId).order("started_at", { ascending: false }).limit(1000),
+    ]);
+    _crmLeadsCache = {
+      leads: Array.isArray(leadsRes.data) ? leadsRes.data : [],
+      calls: Array.isArray(callsRes.data) ? callsRes.data : [],
+    };
+  }
+
+  container.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+      <div class="section-heading-teal" style="margin-bottom:0;">
+        <span class="teal-bar"></span>
+        <h2 style="margin:0;">🎯 CRM Leads — Meta Ads (${hospCode === "SMH" ? "Santasa Mysore" : "Santasa Hassan"})</h2>
+      </div>
+      <button class="sar-btn sar-btn-sm" id="btnRefreshCrmLeads">↻ Refresh</button>
+    </div>
+    <div id="crmLeadsPanelBody"></div>
+  `;
+  const bodyEl = container.querySelector("#crmLeadsPanelBody");
+  bodyEl.innerHTML = renderMetaAdsPanel({
+    leads: _crmLeadsCache.leads,
+    calls: _crmLeadsCache.calls,
+    forcedBranch: hospCode,
+  });
+  bindMetaAdsEvents(bodyEl, {
+    leads: _crmLeadsCache.leads,
+    calls: _crmLeadsCache.calls,
+    forcedBranch: hospCode,
+    onRefresh: (doForce) => loadCrmLeadsView(Boolean(doForce)),
+    onToast: showToast,
+    onWhatsApp: (item) => openWhatsAppModal(item),
+  });
+  container.querySelector("#btnRefreshCrmLeads")?.addEventListener("click", () => loadCrmLeadsView(true));
 }
 
 // =============================================================
@@ -1117,6 +1188,8 @@ function handleHashRouting() {
     switchTab("reviews");
   } else if (hash === "#createLead" || hash === "#/create-lead") {
     switchTab("createLead");
+  } else if (hash === "#crm-leads" || hash === "#/crm-leads" || hash === "#crmLeads") {
+    switchTab("crmLeads");
   } else if (hash === "#admin" || hash === "#/admin") {
     switchTab("admin");
   }
@@ -2061,6 +2134,17 @@ function clearUserDataAndDOM() {
 
   // Reset Admin & Tenant isolation elements
   const navAdmin = document.getElementById("navAdmin");
+  const navCrmLeads = document.getElementById("navCrmLeads");
+  const isSantasaExec = !isAdmin && (currentHospital === "SMH" || currentHospital === "SHH");
+  if (navCrmLeads) {
+    if (isSantasaExec) {
+      navCrmLeads.classList.remove("hidden");
+      navCrmLeads.style.setProperty("display", "inline-flex", "important");
+    } else {
+      navCrmLeads.classList.add("hidden");
+      navCrmLeads.style.setProperty("display", "none", "important");
+    }
+  }
   if (navAdmin) {
     navAdmin.classList.add("hidden");
     navAdmin.style.setProperty("display", "none", "important");
