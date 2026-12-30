@@ -13,13 +13,19 @@ import {
   checkPersistentReminders,
   subscribeRemindersRealtime,
   openWhatsAppModal,
+  setRemindersFilter,
 } from "./reminders.js";
 import {
   initAdminReports,
   setAdminData,
   renderUnifiedAdminCenter,
 } from "./admin_reports.js";
-import { renderMetaAdsPanel, bindMetaAdsEvents } from "./meta_ads.js";
+import { renderMetaAdsPanel, bindMetaAdsEvents, fetchAllSantasaLeads } from "./meta_ads.js";
+
+window.openRemindersForLead = ({ phone = "", tab = "followup", hospitalCode = null } = {}) => {
+  setRemindersFilter({ tab, search: phone, hospitalCode });
+  switchTab("reminders");
+};
 
 let currentUser    = null;   // profile row from profiles table
 let currentHospital = "SSM"; // "SSM" | "SHH" | "SMH" | "EDC"
@@ -582,12 +588,12 @@ async function loadCrmLeadsView(force = true) {
   if (force) {
     container.innerHTML = `<div class="content-card" style="text-align:center;color:#64748b;padding:2rem;">Loading ${hospCode} CRM Leads...</div>`;
     const hospId = getHospitalId(hospCode);
-    const [leadsRes, callsRes] = await Promise.all([
-      supabase.from("leads").select("*").eq("hospital_code", hospCode).order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(1000),
+    const [allSantasaLeads, callsRes] = await Promise.all([
+      fetchAllSantasaLeads(hospCode),
       supabase.from("calls").select("*").eq("hospital_id", hospId).order("started_at", { ascending: false }).limit(1000),
     ]);
     _crmLeadsCache = {
-      leads: Array.isArray(leadsRes.data) ? leadsRes.data : [],
+      leads: Array.isArray(allSantasaLeads) ? allSantasaLeads : [],
       calls: Array.isArray(callsRes.data) ? callsRes.data : [],
     };
   }
@@ -626,6 +632,7 @@ async function loadCrmLeadsView(force = true) {
     onRefresh: (doForce) => loadCrmLeadsView(Boolean(doForce)),
     onToast: showToast,
     onWhatsApp: (item) => openWhatsAppModal(item),
+    onOpenReminders: (payload) => window.openRemindersForLead(payload),
   });
   container.querySelector("#btnRefreshCrmLeads")?.addEventListener("click", () => loadCrmLeadsView(true));
 }

@@ -6,11 +6,116 @@ import { supabase } from "./supabase.js";
 
 const _metaState = {
   branchFilter: "ALL", // ALL | SMH | SHH
-  chipFilter: "all", // all | uncalled | followup | booked | converted
+  chipFilter: "all", // all | interested | taken_time | not_answering | busy | unreachable | converted | not_interested | pending | uncalled
+  monthFilter: "ALL", // ALL | YYYY-MM
   search: "",
   showImporter: false,
   editingLeadId: null,
+  showReports: true,
 };
+
+const RECOVERABLE_BUCKETS = new Set(["interested", "taken_time", "busy", "not_answering"]);
+
+export async function fetchAllSantasaLeads(forcedBranch = null) {
+  const all = [];
+  const pageSize = 1000;
+  for (let offset = 0; offset < 10000; offset += pageSize) {
+    let q = supabase
+      .from("leads")
+      .select("*")
+      .order("updated_at", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .range(offset, offset + pageSize - 1);
+    if (forcedBranch === "SMH" || forcedBranch === "SHH") {
+      q = q.eq("hospital_code", forcedBranch);
+    } else {
+      q = q.in("hospital_code", ["SMH", "SHH"]);
+    }
+    const { data, error } = await q;
+    if (error || !Array.isArray(data) || data.length === 0) break;
+    all.push(...data);
+    if (data.length < pageSize) break;
+  }
+  return all;
+}
+
+export function classifyLeadBucket(l) {
+  const st = String(l?.lead_status || "").toLowerCase().trim();
+  const cv = String(l?.conversion_status || "").toLowerCase().trim();
+  if (
+    st.includes("convert") ||
+    st.includes("ongoing") ||
+    st.includes("surgery done") ||
+    cv.includes("done by") ||
+    (cv && !["no", "none", "pending", "0", "false"].includes(cv))
+  ) {
+    return "converted";
+  }
+  if (st.includes("not int") || st.includes("not inter") || st.includes("no int")) return "not_interested";
+  if (st.includes("intrest") || st.includes("interest")) return "interested";
+  if (st.includes("taken") || st.includes("time")) return "taken_time";
+  if (st.includes("busy") || st.includes("later") || st.includes("call back") || st.includes("callback")) return "busy";
+  if (st.includes("not ans") || st.includes("not rec") || st.includes("no ans") || st.includes("ringing") || st.includes("unans") || st.includes("not conn")) return "not_answering";
+  if (
+    st.includes("switch") || st.includes("swiff") || st.includes("swich") ||
+    st.includes("out of") || st.includes("serive") || st.includes("service") ||
+    st.includes("no incoming") || st.includes("wrong") || st.includes("invaild") ||
+    st.includes("invalid") || st.includes("unreachable") || st.includes("not reach")
+  ) {
+    return "unreachable";
+  }
+  return "pending";
+}
+
+function bucketLabel(b) {
+  switch (b) {
+    case "interested": return "Interested";
+    case "taken_time": return "Taken Time";
+    case "not_answering": return "Not Answering";
+    case "busy": return "Busy";
+    case "unreachable": return "Unreachable";
+    case "converted": return "Converted";
+    case "not_interested": return "Not Interested";
+    default: return "Pending";
+  }
+}
+
+function normalizeTelecallerName(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "Unassigned";
+  const low = s.toLowerCase();
+  if (low.includes("/") || low.includes(",") || low.includes("&") || low.includes(" and ")) return "Shared / Team";
+  if (low.includes("ashw") || low.includes("aswh")) return "Ashwini";
+  if (low.includes("sneha") || low.includes("snha") || low.includes("sbeha") || low.includes("sneah")) return "Sneha";
+  if (low.includes("sindhu") || low.includes("sinhu") || low.includes("sidhu")) return "Sindhu";
+  if (low.includes("ranj")) return "Ranjitha";
+  return s;
+}
+
+function getMonthKey(iso) {
+  if (!iso) return "Unknown";
+  const s = String(iso);
+  return /^\d{4}-\d{2}/.test(s) ? s.slice(0, 7) : "Unknown";
+}
+
+function formatMonthLabel(ym) {
+  if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+}
+
+function extractConvBy(l) {
+  const cv = String(l?.conversion_status || "").toLowerCase();
+  const notes = String(l?.notes || "").toLowerCase();
+  const hay = `${cv} ${notes}`;
+  if (hay.includes("done by") || hay.includes("conversion by")) {
+    if (hay.includes("ashw")) return "Ashwini";
+    if (hay.includes("sneha") || hay.includes("snha") || hay.includes("sbeha") || hay.includes("sneah")) return "Sneha";
+    if (hay.includes("sindhu") || hay.includes("sinhu")) return "Sindhu";
+    if (hay.includes("ranj")) return "Ranjitha";
+  }
+  return null;
+}
 
 function esc(str) {
   if (str === null || str === undefined) return "";
@@ -181,15 +286,20 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
   const lockedBranch = forcedBranch && (forcedBranch === "SHH" || forcedBranch === "SMH") ? forcedBranch : null;
   if (lockedBranch) _metaState.branchFilter = lockedBranch;
   const callsMap = buildCallsMapByPhone(calls);
-  const metaLeads = (leads || [])
+  const allBranchMetaLeads = (leads || [])
     .filter(isSantasaLead)
     .filter(isMetaLead)
     .filter((l) => (lockedBranch || _metaState.branchFilter) === "ALL" || String(l.hospital_code || "").toUpperCase() === (lockedBranch || _metaState.branchFilter));
 
+  const monthsAvailable = Array.from(new Set(allBranchMetaLeads.map((l) => getMonthKey(l.created_at)).filter((m) => m !== "Unknown"))).sort();
+  const metaLeads = _metaState.monthFilter === "ALL"
+    ? allBranchMetaLeads
+    : allBranchMetaLeads.filter((l) => getMonthKey(l.created_at) === _metaState.monthFilter);
+
   const q = String(_metaState.search || search || "").trim().toLowerCase();
   const searched = q
     ? metaLeads.filter((l) =>
-        `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""}`
+        `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""} ${l.notes || ""}`
           .toLowerCase()
           .includes(q)
       )
@@ -197,24 +307,56 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
 
   const getCalls = (l) => callsMap.get(`${String(l.hospital_code || "").toUpperCase()}::${core10(l.primary_phone || l.normalized_phone)}`) || [];
 
-  // Funnel & Scorecard Metrics
+  // Bucket counts
+  const bucketCounts = {
+    interested: 0, taken_time: 0, not_answering: 0, busy: 0,
+    unreachable: 0, converted: 0, not_interested: 0, pending: 0,
+  };
+  let calledCount = 0, connectedCount = 0, recordedCount = 0, bookedCount = 0;
+  metaLeads.forEach((l) => {
+    const b = classifyLeadBucket(l);
+    bucketCounts[b] = (bucketCounts[b] || 0) + 1;
+    const lc = getCalls(l);
+    if (lc.length > 0) calledCount++;
+    if (lc.some((c) => Number(c.duration || 0) > 0)) connectedCount++;
+    if (lc.some((c) => Boolean(c.recording_url))) recordedCount++;
+    if (isBookedLead(l)) bookedCount++;
+  });
   const totalMeta = metaLeads.length;
-  const calledCount = metaLeads.filter((l) => getCalls(l).length > 0).length;
-  const connectedCount = metaLeads.filter((l) => getCalls(l).some((c) => Number(c.duration || 0) > 0)).length;
-  const recordedCount = metaLeads.filter((l) => getCalls(l).some((c) => Boolean(c.recording_url))).length;
-  const bookedCount = metaLeads.filter(isBookedLead).length;
-  const convertedCount = metaLeads.filter(isConvertedLead).length;
-  const followupCount = metaLeads.filter((l) => Boolean(l.next_followup_at) && !isConvertedLead(l)).length;
+  const convertedCount = bucketCounts.converted;
+  const recoverableCount = bucketCounts.interested + bucketCounts.taken_time + bucketCounts.not_answering + bucketCounts.busy;
   const uncalledCount = Math.max(0, totalMeta - calledCount);
 
   // Apply chip filter for list
   const displayed = searched.filter((l) => {
-    const lCalls = getCalls(l);
-    if (_metaState.chipFilter === "uncalled") return lCalls.length === 0 && !isConvertedLead(l);
-    if (_metaState.chipFilter === "followup") return Boolean(l.next_followup_at) && !isConvertedLead(l);
-    if (_metaState.chipFilter === "booked") return isBookedLead(l);
-    if (_metaState.chipFilter === "converted") return isConvertedLead(l);
-    return true;
+    if (_metaState.chipFilter === "all") return true;
+    if (_metaState.chipFilter === "uncalled") return getCalls(l).length === 0 && classifyLeadBucket(l) !== "converted";
+    return classifyLeadBucket(l) === _metaState.chipFilter;
+  });
+
+  // Monthly Report Matrix (across all months for selected branch)
+  const monthlyMap = new Map();
+  allBranchMetaLeads.forEach((l) => {
+    const mk = getMonthKey(l.created_at);
+    if (!monthlyMap.has(mk)) {
+      monthlyMap.set(mk, { month: mk, total: 0, converted: 0, interested: 0, taken_time: 0, not_answering: 0, busy: 0, unreachable: 0, not_interested: 0, pending: 0 });
+    }
+    const row = monthlyMap.get(mk);
+    row.total++;
+    const b = classifyLeadBucket(l);
+    row[b] = (row[b] || 0) + 1;
+  });
+  const monthlyRows = Array.from(monthlyMap.values()).sort((a, b) => a.month.localeCompare(b.month));
+
+  // Center split
+  const centerMap = { SMH: { total: 0, conv: 0, recov: 0 }, SHH: { total: 0, conv: 0, recov: 0 } };
+  allBranchMetaLeads.forEach((l) => {
+    const hc = String(l.hospital_code || "SMH").toUpperCase();
+    if (!centerMap[hc]) return;
+    centerMap[hc].total++;
+    const b = classifyLeadBucket(l);
+    if (b === "converted") centerMap[hc].conv++;
+    if (RECOVERABLE_BUCKETS.has(b)) centerMap[hc].recov++;
   });
 
   // Breakdowns
@@ -224,27 +366,44 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
       const k = fn(x) || "Unknown";
       m.set(k, (m.get(k) || 0) + 1);
     });
-    return Array.from(m.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    return Array.from(m.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);
   };
   const topCities = countBy(metaLeads, (l) => l.city);
+  const topConvertingCities = countBy(metaLeads.filter((l) => classifyLeadBucket(l) === "converted"), (l) => l.city);
   const topTreatments = countBy(metaLeads, (l) => l.treatment);
 
-  // Executive leaderboard
+  // Individual Telecaller Performance & Conversion Leaderboard
   const execMap = new Map();
-  metaLeads.forEach((l) => {
-    const exec = l.assigned_to_email || l.telecalling_name || "Unassigned";
-    if (!execMap.has(exec)) {
-      execMap.set(exec, { exec, assigned: 0, called: 0, recorded: 0, booked: 0, converted: 0 });
+  const ensureExec = (name) => {
+    if (!execMap.has(name)) {
+      execMap.set(name, { exec: name, assigned: 0, contacted: 0, pending: 0, interested: 0, followup: 0, converted: 0, not_interested: 0, unreachable: 0, called: 0, recorded: 0 });
     }
-    const row = execMap.get(exec);
+    return execMap.get(name);
+  };
+  metaLeads.forEach((l) => {
+    const exec = normalizeTelecallerName(l.telecalling_name || l.assigned_to_email);
+    const row = ensureExec(exec);
     const lc = getCalls(l);
+    const b = classifyLeadBucket(l);
     row.assigned++;
+    if (b === "pending") row.pending++; else row.contacted++;
+    if (b === "interested") row.interested++;
+    if (RECOVERABLE_BUCKETS.has(b)) row.followup++;
+    if (b === "not_interested") row.not_interested++;
+    if (b === "unreachable") row.unreachable++;
     if (lc.length > 0) row.called++;
     if (lc.some((c) => Boolean(c.recording_url))) row.recorded++;
-    if (isBookedLead(l)) row.booked++;
-    if (isConvertedLead(l)) row.converted++;
+    if (b === "converted") {
+      const explicitOwner = extractConvBy(l);
+      if (explicitOwner) {
+        ensureExec(explicitOwner).converted++;
+      } else {
+        row.converted++;
+      }
+    }
   });
   const leaderboardRows = Array.from(execMap.values()).sort((a, b) => b.converted - a.converted || b.assigned - a.assigned);
+  const totalConvForShare = Math.max(1, leaderboardRows.reduce((acc, r) => acc + r.converted, 0));
 
   const editLead = _metaState.editingLeadId ? metaLeads.find((l) => l.id === _metaState.editingLeadId) : null;
 
@@ -260,10 +419,16 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
             ? `<span class="pt-status-badge pt-status-noreply">🔥 Uncalled</span>`
             : `<span class="badge-pill in-progress">⏱ New (${ageMins}m)</span>`
           : `<span class="badge-pill completed">📞 ${lc.length} call${lc.length === 1 ? "" : "s"}</span>`;
-        const convTag = isConvertedLead(l)
+        const bKey = classifyLeadBucket(l);
+        const bText = bucketLabel(bKey);
+        const remTabTarget = bKey === "converted" ? "completed" : isBookedLead(l) ? "appointment" : "followup";
+        const convTag = bKey === "converted"
           ? `<span class="badge-pill converted">✅ ${esc(l.conversion_status || "Converted")}</span>`
           : "";
-        const searchBlob = `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""}`.toLowerCase();
+        const intakeSnippet = l.notes && String(l.notes).includes("[Intake]")
+          ? String(l.notes).split("\n").find((line) => line.startsWith("[Intake]")) || ""
+          : "";
+        const searchBlob = `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${bText} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""} ${l.notes || ""}`.toLowerCase();
 
         return `
         <article class="content-card ma-lead-card ma-branch-${hCode === "SMH" ? "smh" : "shh"}" data-search-text="${esc(searchBlob)}">
@@ -311,10 +476,11 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
             </div>
           </div>
 
-          ${(l.next_action || l.patient_response) ? `
+          ${(l.next_action || l.patient_response || intakeSnippet) ? `
           <div class="ma-note-box">
             ${l.next_action ? `<div><span class="ma-note-k">Next Action:</span> ${esc(l.next_action)}</div>` : ""}
             ${l.patient_response ? `<div><span class="ma-note-k">Response:</span> ${esc(l.patient_response)}</div>` : ""}
+            ${intakeSnippet ? `<div><span class="ma-note-k">Clinical Intake:</span> ${esc(intakeSnippet.replace("[Intake]", "").trim())}</div>` : ""}
           </div>` : ""}
 
           ${recCall ? `
@@ -330,6 +496,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
           <div class="ma-actions">
             <a class="sar-btn sar-btn-sm sar-btn-dial ma-act-btn" href="tel:+91${esc(p10)}">📞 Call</a>
             <button class="sar-btn sar-btn-sm sar-btn-wa ma-act-btn ma-act-wa" data-phone="${esc(p10)}" data-name="${esc(l.patient_name || "Patient")}" data-hosp="${hCode}">💬 WhatsApp</button>
+            <button class="sar-btn sar-btn-sm ma-act-btn ma-act-rem" data-phone="${esc(p10)}" data-rem-tab="${remTabTarget}" data-hosp="${hCode}" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;">🔔 Reminder</button>
             <button class="sar-btn sar-btn-sm sar-btn-primary ma-act-btn ma-act-edit" data-id="${esc(l.id)}">✏ Quick Update</button>
           </div>
         </article>`;
@@ -362,6 +529,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
       </label>
       <div class="ma-drawer-foot">
         <button id="maEditSave" class="sar-btn sar-btn-primary" data-id="${esc(editLead.id)}">💾 Save Update</button>
+        <button type="button" class="sar-btn ma-act-rem" data-phone="${esc(core10(editLead.primary_phone))}" data-rem-tab="followup" data-hosp="${esc(String(editLead.hospital_code || "SMH").toUpperCase())}" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;">🔔 Open in Reminders</button>
         <button id="maEditCancel" class="sar-btn">Cancel</button>
       </div>
     </div>` : "";
@@ -551,7 +719,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
         .ma-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .ma-kpi-strip .sar-kpi-card:last-child { grid-column: span 2; }
         .ma-info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .ma-actions { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 6px; }
+        .ma-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
         .ma-act-btn { padding: 7px 6px !important; font-size: 12px !important; }
         .ma-audio-el { max-width: 100%; width: 100%; }
       }
@@ -566,12 +734,21 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
               <option value="SMH" ${_metaState.branchFilter === "SMH" ? "selected" : ""}>SMH — Mysore</option>
               <option value="SHH" ${_metaState.branchFilter === "SHH" ? "selected" : ""}>SHH — Hassan</option>
             </select>`}
-        <div class="ma-chip-row" role="tablist" aria-label="Filter Meta leads">
+        <select id="maMonthFilter" class="hummatic-select ma-branch-select" style="width:142px;" aria-label="Filter by month">
+          <option value="ALL" ${_metaState.monthFilter === "ALL" ? "selected" : ""}>All Months (${allBranchMetaLeads.length})</option>
+          ${monthsAvailable.map((m) => `<option value="${esc(m)}" ${_metaState.monthFilter === m ? "selected" : ""}>${esc(formatMonthLabel(m))}</option>`).join("")}
+        </select>
+        <div class="ma-chip-row" role="tablist" aria-label="Filter Meta leads by bucket">
           <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "all" ? "active" : ""}" data-ma-chip="all">All <span class="ma-chip-count">(${totalMeta})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">🔥 Uncalled <span class="ma-chip-count">(${uncalledCount})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "followup" ? "active" : ""}" data-ma-chip="followup">📅 Follow-up <span class="ma-chip-count">(${followupCount})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "booked" ? "active" : ""}" data-ma-chip="booked">Booked <span class="ma-chip-count">(${bookedCount})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "converted" ? "active" : ""}" data-ma-chip="converted">Converted <span class="ma-chip-count">(${convertedCount})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "interested" ? "active" : ""}" data-ma-chip="interested">🔥 Interested <span class="ma-chip-count">(${bucketCounts.interested})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "taken_time" ? "active" : ""}" data-ma-chip="taken_time">⏳ Taken Time <span class="ma-chip-count">(${bucketCounts.taken_time})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "not_answering" ? "active" : ""}" data-ma-chip="not_answering">📵 Not Answering <span class="ma-chip-count">(${bucketCounts.not_answering})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "busy" ? "active" : ""}" data-ma-chip="busy">📞 Busy <span class="ma-chip-count">(${bucketCounts.busy})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "unreachable" ? "active" : ""}" data-ma-chip="unreachable">📴 Unreachable <span class="ma-chip-count">(${bucketCounts.unreachable})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "converted" ? "active" : ""}" data-ma-chip="converted">✅ Converted <span class="ma-chip-count">(${bucketCounts.converted})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "not_interested" ? "active" : ""}" data-ma-chip="not_interested">❌ Not Interested <span class="ma-chip-count">(${bucketCounts.not_interested})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "pending" ? "active" : ""}" data-ma-chip="pending">⚠️ Pending <span class="ma-chip-count">(${bucketCounts.pending})</span></button>
+          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">Unrecorded Call <span class="ma-chip-count">(${uncalledCount})</span></button>
         </div>
       </div>
       <div class="ma-toolbar-right">
@@ -580,6 +757,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
           <input id="maSearchInput" type="search" class="hummatic-input ma-search-input" placeholder="Search name, phone, city..." value="${esc(_metaState.search || "")}" autocomplete="off" />
           <button id="maSearchClear" type="button" class="ma-search-clear ${_metaState.search ? "" : "hidden"}" aria-label="Clear search">✕</button>
         </div>
+        <button id="maAutoQueueRemBtn" class="sar-btn ma-btn-round" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;" title="Queue Interested, Taken Time, Busy &amp; Not Answering leads into Reminders">🔁 Auto-Queue Follow-ups (${recoverableCount})</button>
         <button id="maToggleImportBtn" class="sar-btn sar-btn-primary ma-btn-round">📥 Import Excel / CSV</button>
         <button id="maExportCsvBtn" class="sar-btn ma-btn-round">⬇ Export 15-Col CSV</button>
       </div>
@@ -619,19 +797,82 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
 
     ${editModalHtml}
 
+    <div class="content-card ma-insight-card" style="padding:14px 16px;">
+      <div class="ma-card-head">
+        <h3 class="ma-card-title">📊 Monthly Report Matrix <span style="font-weight:500;color:#64748b;">(Jul–Dec 2026)</span></h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <span class="ma-tag-pill">SMH Mysore: <strong>${centerMap.SMH.total}</strong> (${centerMap.SMH.conv} conv)</span>
+          <span class="ma-tag-pill">SHH Hassan: <strong>${centerMap.SHH.total}</strong> (${centerMap.SHH.conv} conv)</span>
+          <button id="maExportMonthlyBtn" class="sar-btn sar-btn-sm ma-btn-round">⬇ Monthly CSV</button>
+        </div>
+      </div>
+      <div class="ma-table-wrap">
+        <table class="hummatic-table ma-score-table" style="min-width:640px;">
+          <thead>
+            <tr>
+              <th>Month</th><th>Total</th><th>Converted</th><th>Conv %</th>
+              <th>Interested</th><th>Recoverable</th><th>Not Int.</th><th>Unreachable</th><th>Pending</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${monthlyRows.map((r) => {
+              const recov = r.interested + r.taken_time + r.not_answering + r.busy;
+              const pct = r.total ? ((r.converted / r.total) * 100).toFixed(1) : "0.0";
+              return `<tr>
+                <td><strong>${esc(formatMonthLabel(r.month))}</strong></td>
+                <td>${r.total}</td>
+                <td><strong style="color:#15803d;">${r.converted}</strong></td>
+                <td>${pct}%</td>
+                <td>${r.interested}</td>
+                <td style="color:#b45309;"><strong>${recov}</strong></td>
+                <td>${r.not_interested}</td>
+                <td>${r.unreachable}</td>
+                <td>${r.pending}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="ma-insights-grid">
       <div class="content-card ma-insight-card">
-        <div class="ma-card-head"><h3 class="ma-card-title">🏆 Telecaller Scorecard</h3></div>
+        <div class="ma-card-head">
+          <h3 class="ma-card-title">🏆 Individual Telecaller Performance &amp; Conversion</h3>
+          <button id="maExportTelecallerBtn" class="sar-btn sar-btn-sm ma-btn-round">⬇ Scorecard CSV</button>
+        </div>
         ${leaderboardRows.length
-          ? `<div class="ma-table-wrap"><table class="hummatic-table ma-score-table"><thead><tr><th>Executive</th><th>Leads</th><th>Called</th><th>Rec</th><th>Conv</th></tr></thead><tbody>${leaderboardRows.map((r) => `<tr><td>${esc(r.exec)}</td><td>${r.assigned}</td><td>${r.called}</td><td>${r.recorded}</td><td><strong>${r.converted}</strong></td></tr>`).join("")}</tbody></table></div>`
+          ? `<div class="ma-table-wrap"><table class="hummatic-table ma-score-table" style="min-width:520px;"><thead><tr><th>Telecaller</th><th>Assigned</th><th>Pending</th><th>Interested</th><th>Follow-up</th><th>Converted</th><th>Conv %</th><th>Share</th></tr></thead><tbody>${leaderboardRows.map((r) => {
+              const cPct = r.assigned ? ((r.converted / r.assigned) * 100).toFixed(1) : "0.0";
+              const share = Math.round((r.converted / totalConvForShare) * 100);
+              return `<tr>
+                <td><strong>${esc(r.exec)}</strong></td>
+                <td>${r.assigned}</td>
+                <td>${r.pending}</td>
+                <td>${r.interested}</td>
+                <td>${r.followup}</td>
+                <td><strong style="color:#15803d;">${r.converted}</strong></td>
+                <td>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <div style="width:44px;height:6px;border-radius:999px;background:#e2e8f0;overflow:hidden;"><div style="width:${Math.min(100, parseFloat(cPct) * 8)}%;height:100%;background:linear-gradient(90deg,#0d9488,#16a34a);"></div></div>
+                    <span>${cPct}%</span>
+                  </div>
+                </td>
+                <td>${share}%</td>
+              </tr>`;
+            }).join("")}</tbody></table></div>`
           : `<div style="font-size:12px;color:#94a3b8;">No leads assigned yet.</div>`}
       </div>
       <div class="content-card ma-insight-card">
-        <div class="ma-card-head"><h3 class="ma-card-title">📍 Top Cities &amp; Treatments</h3></div>
+        <div class="ma-card-head"><h3 class="ma-card-title">📍 Top Cities &amp; Converting Markets</h3></div>
         <div class="ma-tag-group">
           <div>
-            <div class="ma-tag-label">Cities</div>
+            <div class="ma-tag-label">Top Lead Cities</div>
             <div class="ma-tag-list">${topCities.map(([k, v]) => `<span class="ma-tag-pill">${esc(k)} <strong>${v}</strong></span>`).join("") || `<span style="font-size:12px;color:#94a3b8;">—</span>`}</div>
+          </div>
+          <div>
+            <div class="ma-tag-label">Top Converting Cities</div>
+            <div class="ma-tag-list">${topConvertingCities.map(([k, v]) => `<span class="ma-tag-pill" style="background:#f0fdf4;border-color:#bbf7d0;">${esc(k)} <strong style="color:#15803d;">${v}</strong></span>`).join("") || `<span style="font-size:12px;color:#94a3b8;">—</span>`}</div>
           </div>
           <div>
             <div class="ma-tag-label">Treatments</div>
@@ -650,13 +891,175 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
   </section>`;
 }
 
-export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch = null, onRefresh, onToast, onWhatsApp }) {
+export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch = null, onRefresh, onToast, onWhatsApp, onOpenReminders }) {
   const lockedBranch = forcedBranch && (forcedBranch === "SHH" || forcedBranch === "SMH") ? forcedBranch : null;
   const notify = (msg, type = "info") => (onToast ? onToast(msg, type) : console.log(msg));
 
   bodyEl.querySelector("#maBranchFilter")?.addEventListener("change", (e) => {
     _metaState.branchFilter = e.target.value || "ALL";
     if (onRefresh) onRefresh(false);
+  });
+
+  bodyEl.querySelector("#maMonthFilter")?.addEventListener("change", (e) => {
+    _metaState.monthFilter = e.target.value || "ALL";
+    if (onRefresh) onRefresh(false);
+  });
+
+  bodyEl.querySelectorAll(".ma-act-rem").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const payload = {
+        phone: btn.getAttribute("data-phone"),
+        tab: btn.getAttribute("data-rem-tab") || "followup",
+        hospitalCode: btn.getAttribute("data-hosp") || lockedBranch || "SMH",
+      };
+      if (onOpenReminders) {
+        onOpenReminders(payload);
+      } else if (typeof window.openRemindersForLead === "function") {
+        window.openRemindersForLead(payload);
+      } else {
+        window.location.hash = "#/reminders";
+      }
+    });
+  });
+
+  bodyEl.querySelector("#maAutoQueueRemBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const branchScope = lockedBranch || (_metaState.branchFilter === "ALL" ? null : _metaState.branchFilter);
+      const targetLeads = (leads || [])
+        .filter(isSantasaLead)
+        .filter(isMetaLead)
+        .filter((l) => !branchScope || String(l.hospital_code || "").toUpperCase() === branchScope)
+        .filter((l) => _metaState.monthFilter === "ALL" || getMonthKey(l.created_at) === _metaState.monthFilter)
+        .filter((l) => RECOVERABLE_BUCKETS.has(classifyLeadBucket(l)));
+
+      if (!targetLeads.length) {
+        notify("No recoverable leads in current view to queue.", "info");
+        return;
+      }
+      const { data: existingRows } = await supabase
+        .from("reminders")
+        .select("hospital_code, phone_number")
+        .in("hospital_code", branchScope ? [branchScope] : ["SMH", "SHH"])
+        .eq("reminder_type", "followup")
+        .eq("status", "pending")
+        .limit(5000);
+
+      const existing = new Set((existingRows || []).map((r) => `${r.hospital_code}::${core10(r.phone_number)}`));
+      const nowIso = new Date().toISOString();
+      const dueDefault = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+      const toInsert = [];
+      for (const l of targetLeads) {
+        const hc = String(l.hospital_code || "SMH").toUpperCase();
+        const p10 = core10(l.primary_phone || l.normalized_phone);
+        if (!p10 || existing.has(`${hc}::${p10}`)) continue;
+        existing.add(`${hc}::${p10}`);
+        const b = bucketLabel(classifyLeadBucket(l));
+        toInsert.push({
+          id: `rem-auto-${hc.toLowerCase()}-${l.external_lead_id ? String(l.external_lead_id).toLowerCase() : p10}-${Date.now().toString(36).slice(-4)}`,
+          hospital_id: hc === "SHH" ? "hosp-shh-fd72cfcc" : "hosp-smh-42546563",
+          hospital_code: hc,
+          lead_id: l.id,
+          phone_number: p10,
+          patient_name: l.patient_name || `Meta Lead (${p10})`,
+          reminder_type: "followup",
+          status: "pending",
+          due_at: l.next_followup_at || dueDefault,
+          notes: `[${b}] ${l.external_lead_id || ""}${l.telecalling_name ? ` • Telecaller: ${l.telecalling_name}` : ""}${l.next_action ? ` • Next: ${l.next_action}` : ""}`.trim(),
+          created_at: nowIso,
+          updated_at: nowIso,
+        });
+      }
+      if (!toInsert.length) {
+        notify("All recoverable leads are already queued in Reminders!", "success");
+        return;
+      }
+      for (let i = 0; i < toInsert.length; i += 200) {
+        const { error } = await supabase.from("reminders").insert(toInsert.slice(i, i + 200));
+        if (error) throw error;
+      }
+      notify(`Queued ${toInsert.length} follow-up reminders!`, "success");
+      if (onRefresh) onRefresh(false);
+    } catch (err) {
+      notify(`Auto-queue failed: ${err.message || err}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  bodyEl.querySelector("#maExportMonthlyBtn")?.addEventListener("click", () => {
+    const branchScope = lockedBranch || _metaState.branchFilter;
+    const rows = (leads || []).filter(isSantasaLead).filter(isMetaLead)
+      .filter((l) => branchScope === "ALL" || String(l.hospital_code || "").toUpperCase() === branchScope);
+    const map = new Map();
+    rows.forEach((l) => {
+      const mk = getMonthKey(l.created_at);
+      if (!map.has(mk)) map.set(mk, { month: mk, total: 0, converted: 0, interested: 0, taken_time: 0, not_answering: 0, busy: 0, unreachable: 0, not_interested: 0, pending: 0 });
+      const r = map.get(mk);
+      r.total++;
+      const b = classifyLeadBucket(l);
+      r[b] = (r[b] || 0) + 1;
+    });
+    const headers = ["Month", "Total", "Converted", "Conv %", "Interested", "Taken Time", "Not Answering", "Busy", "Recoverable Total", "Not Interested", "Unreachable", "Pending"];
+    const lines = [headers.join(",")];
+    Array.from(map.values()).sort((a, b) => a.month.localeCompare(b.month)).forEach((r) => {
+      const recov = r.interested + r.taken_time + r.not_answering + r.busy;
+      const pct = r.total ? ((r.converted / r.total) * 100).toFixed(1) : "0.0";
+      lines.push([formatMonthLabel(r.month), r.total, r.converted, `${pct}%`, r.interested, r.taken_time, r.not_answering, r.busy, recov, r.not_interested, r.unreachable, r.pending].map(csvCell).join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `santasa-monthly-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify("Downloaded Monthly Report CSV", "success");
+  });
+
+  bodyEl.querySelector("#maExportTelecallerBtn")?.addEventListener("click", () => {
+    const branchScope = lockedBranch || _metaState.branchFilter;
+    const rows = (leads || []).filter(isSantasaLead).filter(isMetaLead)
+      .filter((l) => branchScope === "ALL" || String(l.hospital_code || "").toUpperCase() === branchScope)
+      .filter((l) => _metaState.monthFilter === "ALL" || getMonthKey(l.created_at) === _metaState.monthFilter);
+    const map = new Map();
+    const ensure = (n) => {
+      if (!map.has(n)) map.set(n, { exec: n, assigned: 0, contacted: 0, pending: 0, interested: 0, followup: 0, converted: 0, not_interested: 0, unreachable: 0 });
+      return map.get(n);
+    };
+    rows.forEach((l) => {
+      const exec = normalizeTelecallerName(l.telecalling_name || l.assigned_to_email);
+      const r = ensure(exec);
+      const b = classifyLeadBucket(l);
+      r.assigned++;
+      if (b === "pending") r.pending++; else r.contacted++;
+      if (b === "interested") r.interested++;
+      if (RECOVERABLE_BUCKETS.has(b)) r.followup++;
+      if (b === "not_interested") r.not_interested++;
+      if (b === "unreachable") r.unreachable++;
+      if (b === "converted") {
+        const owner = extractConvBy(l);
+        if (owner) ensure(owner).converted++; else r.converted++;
+      }
+    });
+    const list = Array.from(map.values()).sort((a, b) => b.converted - a.converted || b.assigned - a.assigned);
+    const totalConv = Math.max(1, list.reduce((s, x) => s + x.converted, 0));
+    const headers = ["Telecaller", "Assigned", "Contacted", "Pending", "Interested", "Follow-up Queue", "Not Interested", "Unreachable", "Converted", "Conv %", "Share of Conversions %"];
+    const lines = [headers.join(",")];
+    list.forEach((r) => {
+      const pct = r.assigned ? ((r.converted / r.assigned) * 100).toFixed(1) : "0.0";
+      const share = ((r.converted / totalConv) * 100).toFixed(1);
+      lines.push([r.exec, r.assigned, r.contacted, r.pending, r.interested, r.followup, r.not_interested, r.unreachable, r.converted, `${pct}%`, `${share}%`].map(csvCell).join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `santasa-telecaller-scorecard-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify("Downloaded Telecaller Scorecard CSV", "success");
   });
 
   bodyEl.querySelectorAll("[data-ma-chip]").forEach((btn) => {

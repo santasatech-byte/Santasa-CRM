@@ -9,7 +9,7 @@
 //       Leads, Followups, Reminders, Call Recordings) across all 4 hospitals.
 // ============================================================================
 import { supabase } from "./supabase.js";
-import { renderMetaAdsPanel, bindMetaAdsEvents } from "./meta_ads.js";
+import { renderMetaAdsPanel, bindMetaAdsEvents, fetchAllSantasaLeads } from "./meta_ads.js";
 
 export const HOSPITAL_CODES = ["SSM", "SHH", "SMH", "EDC"];
 
@@ -369,6 +369,14 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
     if (leadsRes.status === "fulfilled" && !leadsRes.value.error && Array.isArray(leadsRes.value.data)) {
       _state.data.leads = leadsRes.value.data;
       if (typeof leadsRes.value.count === "number") _state.counts.leads = leadsRes.value.count;
+    }
+    try {
+      const fullSantasa = await fetchAllSantasaLeads();
+      if (Array.isArray(fullSantasa) && fullSantasa.length > 0) {
+        _state.data.metaLeads = fullSantasa;
+      }
+    } catch (_err) {
+      // Fallback to _state.data.leads
     }
     if (callsRes.status === "fulfilled" && !callsRes.value.error && Array.isArray(callsRes.value.data)) {
       _state.data.calls = callsRes.value.data;
@@ -2307,16 +2315,23 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       bodyEl.innerHTML = renderNetworkOverviewPanel();
     } else if (_state.unifiedTab === "meta-ads") {
       bodyEl.innerHTML = renderMetaAdsPanel({
-        leads: _state.data.leads,
+        leads: _state.data.metaLeads || _state.data.leads,
         calls: _state.data.calls,
         search: _state.unifiedSearch,
       });
       bindMetaAdsEvents(bodyEl, {
-        leads: _state.data.leads,
+        leads: _state.data.metaLeads || _state.data.leads,
         calls: _state.data.calls,
         onRefresh: (force) => (force ? renderUnifiedAdminCenter(root, { force: true }) : renderUnifiedBody()),
         onToast: notify,
         onWhatsApp: (item) => triggerWhatsApp(item),
+        onOpenReminders: (payload) => {
+          if (typeof window.openRemindersForLead === "function") {
+            window.openRemindersForLead(payload);
+          } else {
+            window.location.hash = "#/reminders";
+          }
+        },
       });
     } else if (_state.unifiedTab === "reports") {
       _state.reportScope = _state.unifiedScope;

@@ -244,7 +244,19 @@ export function subscribeRemindersRealtime(onUpdate) {
 // =============================================================
 // Data Queries
 // =============================================================
-export async function fetchReminders({ hospitalCode = null, limit = 300 } = {}) {
+export function setRemindersFilter({ tab = null, search = null, hospitalCode = null } = {}) {
+  if (tab && ["missed_call", "followup", "appointment", "completed"].includes(tab)) {
+    activeRemindersTab = tab;
+  }
+  if (search !== null && search !== undefined) {
+    activeSearchQuery = String(search);
+  }
+  if (hospitalCode) {
+    activeAdminHospFilter = String(hospitalCode).toUpperCase();
+  }
+}
+
+export async function fetchReminders({ hospitalCode = null, limit = 2000 } = {}) {
   const user = ctx.getCurrentUser();
   const isAdmin = isSuperAdminUser(user);
   const targetCode = hospitalCode || (isAdmin ? activeAdminHospFilter : getEffectiveHospitalCode());
