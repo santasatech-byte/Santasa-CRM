@@ -9,6 +9,7 @@
 //       Leads, Followups, Reminders, Call Recordings) across all 4 hospitals.
 // ============================================================================
 import { supabase } from "./supabase.js";
+import { renderMetaAdsPanel, bindMetaAdsEvents } from "./meta_ads.js";
 
 export const HOSPITAL_CODES = ["SSM", "SHH", "SMH", "EDC"];
 
@@ -2263,6 +2264,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   const tabs = [
     { id: "overview", label: "🌐 Overview" },
+    { id: "meta-ads", label: "🎯 Meta Ads" },
     { id: "reports", label: "📊 Reports" },
     { id: "eod-report", label: "📋 EOD Report" },
     { id: "calls", label: "📞 Calls", count: callsCount },
@@ -2303,6 +2305,19 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     let reportObj = null;
     if (_state.unifiedTab === "overview") {
       bodyEl.innerHTML = renderNetworkOverviewPanel();
+    } else if (_state.unifiedTab === "meta-ads") {
+      bodyEl.innerHTML = renderMetaAdsPanel({
+        leads: _state.data.leads,
+        calls: _state.data.calls,
+        search: _state.unifiedSearch,
+      });
+      bindMetaAdsEvents(bodyEl, {
+        leads: _state.data.leads,
+        calls: _state.data.calls,
+        onRefresh: (force) => (force ? renderUnifiedAdminCenter(root, { force: true }) : renderUnifiedBody()),
+        onToast: notify,
+        onWhatsApp: (item) => triggerWhatsApp(item),
+      });
     } else if (_state.unifiedTab === "reports") {
       _state.reportScope = _state.unifiedScope;
       reportObj = computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
