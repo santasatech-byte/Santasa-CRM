@@ -734,21 +734,21 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
               <option value="SMH" ${_metaState.branchFilter === "SMH" ? "selected" : ""}>SMH — Mysore</option>
               <option value="SHH" ${_metaState.branchFilter === "SHH" ? "selected" : ""}>SHH — Hassan</option>
             </select>`}
-        <select id="maMonthFilter" class="hummatic-select ma-branch-select" style="width:142px;" aria-label="Filter by month">
+        <select id="maMonthFilter" class="hummatic-select ma-branch-select" style="width:auto;min-width:172px;" aria-label="Filter by month">
           <option value="ALL" ${_metaState.monthFilter === "ALL" ? "selected" : ""}>All Months (${allBranchMetaLeads.length})</option>
           ${monthsAvailable.map((m) => `<option value="${esc(m)}" ${_metaState.monthFilter === m ? "selected" : ""}>${esc(formatMonthLabel(m))}</option>`).join("")}
         </select>
         <div class="ma-chip-row" role="tablist" aria-label="Filter Meta leads by bucket">
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "all" ? "active" : ""}" data-ma-chip="all">All <span class="ma-chip-count">(${totalMeta})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "interested" ? "active" : ""}" data-ma-chip="interested">🔥 Interested <span class="ma-chip-count">(${bucketCounts.interested})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "taken_time" ? "active" : ""}" data-ma-chip="taken_time">⏳ Taken Time <span class="ma-chip-count">(${bucketCounts.taken_time})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "not_answering" ? "active" : ""}" data-ma-chip="not_answering">📵 Not Answering <span class="ma-chip-count">(${bucketCounts.not_answering})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "busy" ? "active" : ""}" data-ma-chip="busy">📞 Busy <span class="ma-chip-count">(${bucketCounts.busy})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "unreachable" ? "active" : ""}" data-ma-chip="unreachable">📴 Unreachable <span class="ma-chip-count">(${bucketCounts.unreachable})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "converted" ? "active" : ""}" data-ma-chip="converted">✅ Converted <span class="ma-chip-count">(${bucketCounts.converted})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "not_interested" ? "active" : ""}" data-ma-chip="not_interested">❌ Not Interested <span class="ma-chip-count">(${bucketCounts.not_interested})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "pending" ? "active" : ""}" data-ma-chip="pending">⚠️ Pending <span class="ma-chip-count">(${bucketCounts.pending})</span></button>
-          <button class="sar-tab-btn ma-chip ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">Unrecorded Call <span class="ma-chip-count">(${uncalledCount})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "all" ? "active" : ""}" data-ma-chip="all">All <span class="ma-chip-count">(${totalMeta})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "interested" ? "active" : ""}" data-ma-chip="interested">🔥 Interested <span class="ma-chip-count">(${bucketCounts.interested})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "taken_time" ? "active" : ""}" data-ma-chip="taken_time">⏳ Taken Time <span class="ma-chip-count">(${bucketCounts.taken_time})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "not_answering" ? "active" : ""}" data-ma-chip="not_answering">📵 Not Answering <span class="ma-chip-count">(${bucketCounts.not_answering})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "busy" ? "active" : ""}" data-ma-chip="busy">📞 Busy <span class="ma-chip-count">(${bucketCounts.busy})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "unreachable" ? "active" : ""}" data-ma-chip="unreachable">📴 Unreachable <span class="ma-chip-count">(${bucketCounts.unreachable})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "converted" ? "active" : ""}" data-ma-chip="converted">✅ Converted <span class="ma-chip-count">(${bucketCounts.converted})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "not_interested" ? "active" : ""}" data-ma-chip="not_interested">❌ Not Interested <span class="ma-chip-count">(${bucketCounts.not_interested})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "pending" ? "active" : ""}" data-ma-chip="pending">⚠️ Pending <span class="ma-chip-count">(${bucketCounts.pending})</span></button>
+          <button type="button" class="sar-tab-btn ma-chip ${_metaState.chipFilter === "uncalled" ? "active" : ""}" data-ma-chip="uncalled">Unrecorded Call <span class="ma-chip-count">(${uncalledCount})</span></button>
         </div>
       </div>
       <div class="ma-toolbar-right">
@@ -757,9 +757,10 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
           <input id="maSearchInput" type="search" class="hummatic-input ma-search-input" placeholder="Search name, phone, city..." value="${esc(_metaState.search || "")}" autocomplete="off" />
           <button id="maSearchClear" type="button" class="ma-search-clear ${_metaState.search ? "" : "hidden"}" aria-label="Clear search">✕</button>
         </div>
-        <button id="maAutoQueueRemBtn" class="sar-btn ma-btn-round" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;" title="Queue Interested, Taken Time, Busy &amp; Not Answering leads into Reminders">🔁 Auto-Queue Follow-ups (${recoverableCount})</button>
-        <button id="maToggleImportBtn" class="sar-btn sar-btn-primary ma-btn-round">📥 Import Excel / CSV</button>
-        <button id="maExportCsvBtn" class="sar-btn ma-btn-round">⬇ Export 15-Col CSV</button>
+        <button type="button" id="maToggleReportsBtn" class="sar-btn ma-btn-round" style="background:#f1f5f9;border-color:#cbd5e1;color:#0f172a;">${_metaState.showReports ? "📊 Hide Reports" : "📊 Show Reports"}</button>
+        <button type="button" id="maAutoQueueRemBtn" class="sar-btn ma-btn-round" style="background:#fef3c7;border-color:#fcd34d;color:#92400e;" title="Queue Interested, Taken Time, Busy &amp; Not Answering leads into Reminders">🔁 Auto-Queue Follow-ups (${recoverableCount})</button>
+        <button type="button" id="maToggleImportBtn" class="sar-btn sar-btn-primary ma-btn-round">📥 Import Excel / CSV</button>
+        <button type="button" id="maExportCsvBtn" class="sar-btn ma-btn-round">⬇ Export 15-Col CSV</button>
       </div>
     </div>
 
@@ -797,6 +798,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
 
     ${editModalHtml}
 
+    <div id="maReportsSection" class="${_metaState.showReports ? "" : "hidden"}" style="display:${_metaState.showReports ? "flex" : "none"};flex-direction:column;gap:14px;">
     <div class="content-card ma-insight-card" style="padding:14px 16px;">
       <div class="ma-card-head">
         <h3 class="ma-card-title">📊 Monthly Report Matrix <span style="font-weight:500;color:#64748b;">(Jul–Dec 2026)</span></h3>
@@ -881,8 +883,9 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
         </div>
       </div>
     </div>
+    </div>
 
-    <div class="ma-list-meta">
+    <div id="maLeadsAnchor" class="ma-list-meta">
       <span id="maVisibleCount">Showing ${Math.min(displayed.length, 100)} of ${displayed.length} lead${displayed.length === 1 ? "" : "s"}</span>
       ${displayed.length > 100 ? `<span>Latest 100 displayed</span>` : ""}
     </div>
@@ -922,9 +925,16 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     });
   });
 
+  bodyEl.querySelector("#maToggleReportsBtn")?.addEventListener("click", () => {
+    _metaState.showReports = !_metaState.showReports;
+    if (onRefresh) onRefresh(false);
+  });
+
   bodyEl.querySelector("#maAutoQueueRemBtn")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
+    const origText = btn.textContent;
     btn.disabled = true;
+    btn.textContent = "⏳ Queuing...";
     try {
       const branchScope = lockedBranch || (_metaState.branchFilter === "ALL" ? null : _metaState.branchFilter);
       const targetLeads = (leads || [])
@@ -985,6 +995,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
       notify(`Auto-queue failed: ${err.message || err}`, "error");
     } finally {
       btn.disabled = false;
+      btn.textContent = origText;
     }
   });
 
@@ -1064,8 +1075,13 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
 
   bodyEl.querySelectorAll("[data-ma-chip]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      _metaState.chipFilter = btn.getAttribute("data-ma-chip") || "all";
+      const nextChip = btn.getAttribute("data-ma-chip") || "all";
+      _metaState.chipFilter = nextChip;
+      if (nextChip !== "all") _metaState.showReports = false;
       if (onRefresh) onRefresh(false);
+      requestAnimationFrame(() => {
+        document.getElementById("maLeadsAnchor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     });
   });
 
@@ -1110,6 +1126,11 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
   bodyEl.querySelector("#maToggleImportBtn")?.addEventListener("click", () => {
     _metaState.showImporter = !_metaState.showImporter;
     if (onRefresh) onRefresh(false);
+    if (_metaState.showImporter) {
+      requestAnimationFrame(() => {
+        document.getElementById("maImportBox")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
   });
 
   bodyEl.querySelector("#maCloseImportBtn")?.addEventListener("click", () => {
@@ -1203,6 +1224,9 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     btn.addEventListener("click", () => {
       _metaState.editingLeadId = btn.getAttribute("data-id");
       if (onRefresh) onRefresh(false);
+      requestAnimationFrame(() => {
+        document.querySelector(".ma-drawer-card")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
     });
   });
 
