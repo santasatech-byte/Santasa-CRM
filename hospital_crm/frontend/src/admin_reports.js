@@ -10,6 +10,7 @@
 // ============================================================================
 import { supabase } from "./supabase.js";
 import { renderMetaAdsPanel, bindMetaAdsEvents, fetchAllSantasaLeads } from "./meta_ads.js";
+import { computeAdminComplaints, renderComplaintsPanel, bindComplaintsEvents } from "./admin_complaints.js";
 
 export const HOSPITAL_CODES = ["SSM", "SHH", "SMH", "EDC"];
 
@@ -77,7 +78,12 @@ const _state = {
   loading: false,
   reportPeriod: "daily", // daily | weekly | monthly
   reportScope: "ALL", // ALL | SSM | SHH | SMH | EDC
-  unifiedTab: "overview", // overview | reports | eod-report | calls | leads | followups | reminders | recordings | phone-tracker | audit-log
+  unifiedTab: "overview", // overview | complaints | calls-hub | leads-hub | reports-hub | admin-hub
+  callsSubTab: "calls", // calls | recordings | phone-tracker
+  leadsSubTab: "meta-ads", // meta-ads | leads
+  reportsSubTab: "reports", // reports | eod-report
+  adminSubTab: "users", // users | followups | reminders | audit-log
+  complaintsFilter: "all", // all | critical | warn
   eodSectionFilter: "all", // all | daily | weekly | monthly
   unifiedScope: "ALL",
   unifiedSearch: "",
@@ -276,10 +282,26 @@ function injectStyles() {
   style.textContent = `
     .sar-wrap { display: flex; flex-direction: column; gap: 1rem; }
     .sar-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 0.85rem 1.1rem; }
-    .sar-btn-group { display: inline-flex; flex-wrap: wrap; gap: 0.35rem; background: #f1f5f9; padding: 0.25rem; border-radius: 8px; }
-    .sar-tab-btn { border: none; background: transparent; color: #475569; font-size: 12.5px; font-weight: 600; padding: 0.42rem 0.85rem; border-radius: 6px; cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 0.35rem; }
-    .sar-tab-btn:hover { color: #0f172a; background: rgba(255,255,255,0.6); }
-    .sar-tab-btn.active { background: #0d9488; color: #fff; box-shadow: 0 1px 3px rgba(13,148,136,0.25); }
+    .sar-btn-group { display: inline-flex; flex-wrap: wrap; gap: 0.45rem; background: #f1f5f9; padding: 0.32rem; border-radius: 10px; border: 1px solid #e2e8f0; }
+    .sar-tab-btn { border: none; background: transparent; color: #475569; font-size: 13px; font-weight: 600; padding: 0.5rem 0.95rem; border-radius: 7px; cursor: pointer; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
+    .sar-tab-btn:hover { color: #0f172a; background: rgba(255,255,255,0.75); }
+    .sar-tab-btn.active { background: #0d9488; color: #fff; box-shadow: 0 2px 6px rgba(13,148,136,0.28); }
+    .sar-subpills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; padding: 0.32rem 0.4rem; margin-bottom: 0.85rem; background: rgba(255,255,255,0.72); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(226,232,240,0.9); border-radius: 999px; box-shadow: 0 2px 8px rgba(15,23,42,0.04); }
+    .sar-subpill { border: 1px solid transparent; background: transparent; color: #475569; font-size: 12px; font-weight: 600; padding: 0.34rem 0.82rem; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; transition: all 0.15s ease; white-space: nowrap; }
+    .sar-subpill:hover { color: #0f172a; background: rgba(241,245,249,0.9); }
+    .sar-subpill.active { background: #0f172a; color: #fff; box-shadow: 0 1px 4px rgba(15,23,42,0.2); }
+    .sar-subpill .sar-badge-count { background: #e2e8f0; color: #334155; }
+    .sar-subpill.active .sar-badge-count { background: rgba(255,255,255,0.22); color: #fff; }
+    .sar-badge-crit { background: #dc2626 !important; color: #fff !important; }
+    .sar-badge-warn { background: #f59e0b !important; color: #fff !important; }
+    .sar-tab-btn.active .sar-badge-crit { background: #fee2e2 !important; color: #b91c1c !important; }
+    .sar-tab-btn.active .sar-badge-warn { background: #fef3c7 !important; color: #92400e !important; }
+    @media (max-width: 720px) {
+      .sar-btn-group { width: 100%; justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; }
+      .sar-tab-btn { flex: 0 0 auto; padding: 0.45rem 0.78rem; font-size: 12.2px; }
+      .sar-subpills { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; border-radius: 12px; }
+      .sar-subpill { flex: 0 0 auto; }
+    }
     .sar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
     .sar-btn { border: 1px solid #cbd5e1; background: #fff; color: #1e293b; font-size: 12px; font-weight: 600; padding: 0.42rem 0.75rem; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; transition: all 0.15s ease; }
     .sar-btn:hover { background: #f8fafc; border-color: #94a3b8; }
@@ -1841,13 +1863,58 @@ function computeSlaMetrics(scope = _state.unifiedScope) {
   return { missedBreaches, msgBreaches, avgReplyMins, offlinePhones };
 }
 
-function renderSlaBannerHtml() {
+const LEGACY_TAB_MAP = {
+  calls: { tab: "calls-hub", key: "callsSubTab", sub: "calls" },
+  recordings: { tab: "calls-hub", key: "callsSubTab", sub: "recordings" },
+  "phone-tracker": { tab: "calls-hub", key: "callsSubTab", sub: "phone-tracker" },
+  "meta-ads": { tab: "leads-hub", key: "leadsSubTab", sub: "meta-ads" },
+  leads: { tab: "leads-hub", key: "leadsSubTab", sub: "leads" },
+  reports: { tab: "reports-hub", key: "reportsSubTab", sub: "reports" },
+  "eod-report": { tab: "reports-hub", key: "reportsSubTab", sub: "eod-report" },
+  users: { tab: "admin-hub", key: "adminSubTab", sub: "users" },
+  followups: { tab: "admin-hub", key: "adminSubTab", sub: "followups" },
+  reminders: { tab: "admin-hub", key: "adminSubTab", sub: "reminders" },
+  "audit-log": { tab: "admin-hub", key: "adminSubTab", sub: "audit-log" },
+};
+
+const VALID_HUB_TABS = new Set(["overview", "complaints", "calls-hub", "leads-hub", "reports-hub", "admin-hub"]);
+
+function normalizeUnifiedTab(rawTab) {
+  const t = String(rawTab || "").trim();
+  const mapped = LEGACY_TAB_MAP[t];
+  if (mapped) {
+    _state[mapped.key] = mapped.sub;
+    _state.unifiedTab = mapped.tab;
+    return mapped.tab;
+  }
+  _state.unifiedTab = VALID_HUB_TABS.has(t) ? t : "overview";
+  return _state.unifiedTab;
+}
+
+function renderSubPillsHtml(groupKey, items, activeId) {
+  return `<div class="sar-subpills" role="tablist">${items
+    .map(
+      (it) =>
+        `<button type="button" role="tab" aria-selected="${activeId === it.id}" class="sar-subpill ${activeId === it.id ? "active" : ""}" data-sar-subgroup="${groupKey}" data-sar-subtab="${it.id}">${it.label}${typeof it.count === "number" ? ` <span class="sar-badge-count">${it.count}</span>` : ""}</button>`
+    )
+    .join("")}</div>`;
+}
+
+function renderSlaBannerHtml(complaints = []) {
   const sla = computeSlaMetrics(_state.unifiedScope);
-  const hasAlert = sla.missedBreaches > 0 || sla.msgBreaches > 0 || sla.offlinePhones > 0;
+  const compCount = Array.isArray(complaints) ? complaints.length : 0;
+  const critCount = compCount > 0 ? complaints.filter((c) => c.severity === "critical").length : 0;
+  const hasAlert = sla.missedBreaches > 0 || sla.msgBreaches > 0 || sla.offlinePhones > 0 || compCount > 0;
+  const compLink = compCount > 0
+    ? `<button class="sar-btn sar-btn-sm" data-sla-jump="complaints" style="border-color:${critCount > 0 ? "#dc2626" : "#f59e0b"};color:${critCount > 0 ? "#b91c1c" : "#b45309"};background:${critCount > 0 ? "#fef2f2" : "#fffbeb"};">
+          🚨 <strong>${compCount}</strong> Issue${compCount === 1 ? "" : "s"} — View Complaints →
+        </button>`
+    : "";
   return `
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:${hasAlert ? "#fff7ed" : "#f0fdf4"};border:1px solid ${hasAlert ? "#fed7aa" : "#bbf7d0"};border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:12px;">
-      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
         <strong>${hasAlert ? "⚠ SLA Monitor" : "✅ SLA Healthy"}</strong>
+        ${compLink}
         <button class="sar-btn sar-btn-sm" data-sla-jump="reminders" style="border-color:${sla.missedBreaches > 0 ? "#ef4444" : "#cbd5e1"};color:${sla.missedBreaches > 0 ? "#b91c1c" : "#334155"};">
           📞 Missed &gt;15m: <strong>${sla.missedBreaches}</strong>
         </button>
@@ -2240,7 +2307,8 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       : containerEl || document.getElementById("adminUnifiedCenterContainer") || document.getElementById("adminReportsContainer");
   if (!root) return null;
 
-  if (options.tab) _state.unifiedTab = options.tab;
+  if (options.tab) normalizeUnifiedTab(options.tab);
+  else normalizeUnifiedTab(_state.unifiedTab);
   if (options.scope) _state.unifiedScope = options.scope;
 
   await fetchAdminControlCenterData({ force: Boolean(options.force) });
@@ -2263,6 +2331,14 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     ? _state.counts.deviceMessages
     : filterByScopeAndSearch(_state.data.deviceMessages, () => "").length;
 
+  const initialComplaints = computeAdminComplaints({
+    heartbeats: _state.data.deviceHeartbeats,
+    calls: _state.data.calls,
+    scope: _state.unifiedScope,
+    search: _state.unifiedSearch,
+  });
+  const critComplaints = initialComplaints.filter((c) => c.severity === "critical").length;
+
   const hospOpts = [
     `<option value="ALL" ${_state.unifiedScope === "ALL" ? "selected" : ""}>🌐 All 4 Hospitals</option>`,
     ...HOSPITAL_CODES.map(
@@ -2272,22 +2348,21 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   const tabs = [
     { id: "overview", label: "🌐 Overview" },
-    { id: "meta-ads", label: "🎯 Meta Ads" },
-    { id: "reports", label: "📊 Reports" },
-    { id: "eod-report", label: "📋 EOD Report" },
-    { id: "calls", label: "📞 Calls", count: callsCount },
-    { id: "leads", label: "👥 Leads", count: leadsCount },
-    { id: "followups", label: "📅 Followups", count: fupCount },
-    { id: "reminders", label: "🔔 Reminders", count: remCount },
-    { id: "recordings", label: "🎙 Recordings", count: recCount },
-    { id: "phone-tracker", label: "📱 Phone Tracker", count: phoneMsgCount },
-    { id: "users", label: "👥 Users", count: filterByScopeAndSearch(_state.data.staff, () => "").length },
-    { id: "audit-log", label: "🛡 Audit Log" },
+    {
+      id: "complaints",
+      label: "🚨 Complaints",
+      count: initialComplaints.length > 0 ? initialComplaints.length : undefined,
+      badgeClass: critComplaints > 0 ? "sar-badge-crit" : initialComplaints.length > 0 ? "sar-badge-warn" : "",
+    },
+    { id: "calls-hub", label: "📞 Calls & Rec", count: callsCount },
+    { id: "leads-hub", label: "🎯 Leads & Meta" },
+    { id: "reports-hub", label: "📊 Reports" },
+    { id: "admin-hub", label: "⚙ Manage" },
   ];
 
   const tabsHtml = tabs
     .map(
-      (t) => `<button class="sar-tab-btn ${_state.unifiedTab === t.id ? "active" : ""}" data-sar-utab="${t.id}">${t.label}${typeof t.count === "number" ? ` <span class="sar-badge-count">${t.count}</span>` : ""}</button>`
+      (t) => `<button class="sar-tab-btn ${_state.unifiedTab === t.id ? "active" : ""}" data-sar-utab="${t.id}">${t.label}${typeof t.count === "number" ? ` <span class="sar-badge-count ${t.badgeClass || ""}">${t.count}</span>` : ""}</button>`
     )
     .join("");
 
@@ -2302,7 +2377,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
           <button id="sarUnifiedRefresh" class="sar-btn">↻ Refresh</button>
         </div>
       </div>
-      <div id="sarSlaBanner">${renderSlaBannerHtml()}</div>
+      <div id="sarSlaBanner">${renderSlaBannerHtml(initialComplaints)}</div>
       <div id="sarUnifiedPanelBody"></div>
     </div>
   `;
@@ -2311,52 +2386,136 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   const renderUnifiedBody = () => {
     let reportObj = null;
+    normalizeUnifiedTab(_state.unifiedTab);
+
     if (_state.unifiedTab === "overview") {
       bodyEl.innerHTML = renderNetworkOverviewPanel();
-    } else if (_state.unifiedTab === "meta-ads") {
-      bodyEl.innerHTML = renderMetaAdsPanel({
-        leads: _state.data.metaLeads || _state.data.leads,
+    } else if (_state.unifiedTab === "complaints") {
+      const complaints = computeAdminComplaints({
+        heartbeats: _state.data.deviceHeartbeats,
         calls: _state.data.calls,
+        scope: _state.unifiedScope,
         search: _state.unifiedSearch,
       });
-      bindMetaAdsEvents(bodyEl, {
-        leads: _state.data.metaLeads || _state.data.leads,
-        calls: _state.data.calls,
-        onRefresh: (force) => (force ? renderUnifiedAdminCenter(root, { force: true }) : renderUnifiedBody()),
-        onToast: notify,
-        onWhatsApp: (item) => triggerWhatsApp(item),
-        onOpenReminders: (payload) => {
-          if (typeof window.openRemindersForLead === "function") {
-            window.openRemindersForLead(payload);
-          } else {
-            window.location.hash = "#/reminders";
-          }
-        },
+      bodyEl.innerHTML = renderComplaintsPanel({
+        complaints,
+        activeFilter: _state.complaintsFilter || "all",
       });
-    } else if (_state.unifiedTab === "reports") {
-      _state.reportScope = _state.unifiedScope;
-      reportObj = computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
-      bodyEl.innerHTML = renderReportsMarkup(reportObj);
-      bindReportEvents(bodyEl, reportObj);
-    } else if (_state.unifiedTab === "eod-report") {
-      bodyEl.innerHTML = renderEodReportPanel();
-    } else if (_state.unifiedTab === "calls") {
-      bodyEl.innerHTML = renderUnifiedCallsPanel(false);
-    } else if (_state.unifiedTab === "leads") {
-      bodyEl.innerHTML = renderUnifiedLeadsPanel();
-    } else if (_state.unifiedTab === "followups") {
-      bodyEl.innerHTML = renderUnifiedFollowupsPanel();
-    } else if (_state.unifiedTab === "reminders") {
-      bodyEl.innerHTML = renderUnifiedRemindersPanel();
-    } else if (_state.unifiedTab === "recordings") {
-      bodyEl.innerHTML = renderUnifiedCallsPanel(true);
-    } else if (_state.unifiedTab === "phone-tracker") {
-      bodyEl.innerHTML = renderPhoneTrackerPanel();
-    } else if (_state.unifiedTab === "users") {
-      bodyEl.innerHTML = renderUsersCrudPanel();
-    } else if (_state.unifiedTab === "audit-log") {
-      bodyEl.innerHTML = renderAuditLogPanel();
+      bindComplaintsEvents(bodyEl, {
+        complaints,
+        onFilterChange: (nextFilter) => {
+          _state.complaintsFilter = nextFilter || "all";
+          renderUnifiedBody();
+        },
+        onOpenCalls: (hospCode) => {
+          if (hospCode) {
+            _state.unifiedScope = hospCode;
+            _state.reportScope = hospCode;
+          }
+          _state.unifiedTab = "calls-hub";
+          _state.callsSubTab = "calls";
+          renderUnifiedAdminCenter(root);
+        },
+        onToast: notify,
+      });
+    } else if (_state.unifiedTab === "calls-hub") {
+      const subPills = renderSubPillsHtml(
+        "callsSubTab",
+        [
+          { id: "calls", label: "All Calls" },
+          { id: "recordings", label: "Recordings", count: recCount },
+          { id: "phone-tracker", label: "Phone Tracker", count: phoneMsgCount },
+        ],
+        _state.callsSubTab
+      );
+      if (_state.callsSubTab === "recordings") {
+        bodyEl.innerHTML = subPills + renderUnifiedCallsPanel(true);
+      } else if (_state.callsSubTab === "phone-tracker") {
+        bodyEl.innerHTML = subPills + renderPhoneTrackerPanel();
+      } else {
+        bodyEl.innerHTML = subPills + renderUnifiedCallsPanel(false);
+      }
+    } else if (_state.unifiedTab === "leads-hub") {
+      const subPills = renderSubPillsHtml(
+        "leadsSubTab",
+        [
+          { id: "meta-ads", label: "Meta Ads & Reports" },
+          { id: "leads", label: "All Leads", count: leadsCount },
+        ],
+        _state.leadsSubTab
+      );
+      if (_state.leadsSubTab === "leads") {
+        bodyEl.innerHTML = subPills + renderUnifiedLeadsPanel();
+      } else {
+        bodyEl.innerHTML = subPills + renderMetaAdsPanel({
+          leads: _state.data.metaLeads || _state.data.leads,
+          calls: _state.data.calls,
+          search: _state.unifiedSearch,
+        });
+        bindMetaAdsEvents(bodyEl, {
+          leads: _state.data.metaLeads || _state.data.leads,
+          calls: _state.data.calls,
+          onRefresh: (force) => (force ? renderUnifiedAdminCenter(root, { force: true }) : renderUnifiedBody()),
+          onToast: notify,
+          onWhatsApp: (item) => triggerWhatsApp(item),
+          onOpenReminders: (payload) => {
+            if (typeof window.openRemindersForLead === "function") {
+              window.openRemindersForLead(payload);
+            } else {
+              window.location.hash = "#/reminders";
+            }
+          },
+        });
+      }
+    } else if (_state.unifiedTab === "reports-hub") {
+      const subPills = renderSubPillsHtml(
+        "reportsSubTab",
+        [
+          { id: "reports", label: "Summary" },
+          { id: "eod-report", label: "EOD Report" },
+        ],
+        _state.reportsSubTab
+      );
+      if (_state.reportsSubTab === "eod-report") {
+        bodyEl.innerHTML = subPills + renderEodReportPanel();
+      } else {
+        _state.reportScope = _state.unifiedScope;
+        reportObj = computeHospitalReport({ period: _state.reportPeriod, scope: _state.reportScope });
+        bodyEl.innerHTML = subPills + renderReportsMarkup(reportObj);
+        bindReportEvents(bodyEl, reportObj);
+      }
+    } else if (_state.unifiedTab === "admin-hub") {
+      const subPills = renderSubPillsHtml(
+        "adminSubTab",
+        [
+          { id: "users", label: "Users" },
+          { id: "followups", label: "Follow-ups", count: fupCount },
+          { id: "reminders", label: "Reminders", count: remCount },
+          { id: "audit-log", label: "Audit Log" },
+        ],
+        _state.adminSubTab
+      );
+      if (_state.adminSubTab === "followups") {
+        bodyEl.innerHTML = subPills + renderUnifiedFollowupsPanel();
+      } else if (_state.adminSubTab === "reminders") {
+        bodyEl.innerHTML = subPills + renderUnifiedRemindersPanel();
+      } else if (_state.adminSubTab === "audit-log") {
+        bodyEl.innerHTML = subPills + renderAuditLogPanel();
+      } else {
+        bodyEl.innerHTML = subPills + renderUsersCrudPanel();
+      }
     }
+
+    bodyEl.querySelectorAll("[data-sar-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const groupKey = btn.getAttribute("data-sar-subgroup");
+        const nextSub = btn.getAttribute("data-sar-subtab");
+        if (groupKey && nextSub) {
+          _state[groupKey] = nextSub;
+          renderUnifiedBody();
+        }
+      });
+    });
 
     // Single-active-audio guard + error fallback across Admin panel
     bodyEl.querySelectorAll("audio.sar-audio-player").forEach((aud) => {
@@ -2658,7 +2817,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   // Bind unified shell events
   root.querySelectorAll("[data-sar-utab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      _state.unifiedTab = btn.getAttribute("data-sar-utab") || "reports";
+      normalizeUnifiedTab(btn.getAttribute("data-sar-utab") || "overview");
       renderUnifiedAdminCenter(root);
     });
   });
@@ -2667,10 +2826,10 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     btn.addEventListener("click", () => {
       const target = btn.getAttribute("data-sla-jump");
       if (target === "whatsapp") {
-        _state.unifiedTab = "phone-tracker";
+        normalizeUnifiedTab("phone-tracker");
         _state.phoneTrackerChannel = "whatsapp";
       } else {
-        _state.unifiedTab = target || "reports";
+        normalizeUnifiedTab(target || "reports");
       }
       renderUnifiedAdminCenter(root);
     });
