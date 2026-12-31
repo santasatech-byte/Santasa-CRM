@@ -49,6 +49,12 @@
   padding: 0;
 }
 
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
 body.app-body {
   font-family: var(--font-sans);
   background-color: var(--bg-page);
@@ -393,9 +399,23 @@ body.app-body {
 .hummatic-main-content {
   width: 100%;
   max-width: 1560px;
+  min-width: 0;
   margin: 0 auto;
   padding: 1.5rem clamp(1rem, 2.5vw, 2.5rem);
   box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+#viewCrmLeads,
+#crmLeadsContainer,
+#crmLeadsPanelBody,
+.sar-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .hummatic-page-container {
@@ -2342,7 +2362,9 @@ body.app-body {
   }
 
   .hummatic-main-content {
-    padding: 1rem 0.75rem;
+    width: 100%;
+    max-width: 100%;
+    padding: 0.9rem 0.65rem;
   }
 
   .content-card {
@@ -3609,6 +3631,14 @@ body.santasa-exec-mode .hummatic-table tbody tr:hover td {
 }
 
 /* Inputs & Selects */
+body.santasa-exec-mode select,
+body.santasa-exec-mode .hummatic-select,
+body.santasa-exec-mode .hummatic-input {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 body.santasa-exec-mode .hummatic-input,
 body.santasa-exec-mode .hummatic-select,
 body.santasa-exec-mode .hummatic-textarea,
@@ -3827,7 +3857,9 @@ body.santasa-exec-mode :is(a, button, input, select, textarea):focus-visible {
   }
 
   body.santasa-exec-mode .hummatic-main-content {
-    padding: 0.9rem 0.75rem 2rem;
+    width: 100%;
+    max-width: 100%;
+    padding: 0.75rem 0.65rem 2rem;
   }
 
   body.santasa-exec-mode .content-card,
