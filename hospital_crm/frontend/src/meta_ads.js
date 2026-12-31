@@ -3,6 +3,13 @@
 // Strictly scoped to Santasa branches (SMH & SHH). Never touches SSM or EDC.
 // ============================================================================
 import { supabase } from "./supabase.js";
+import {
+  SANTASA_BRAND,
+  buildSectionWhatsAppMessage,
+  getWaSendMeta,
+  recordWaSend,
+  buildWaUrl,
+} from "./santasa_wa_templates.js";
 
 const PAGE_SIZE = 50;
 
@@ -73,9 +80,12 @@ const SANTASA_QUESTIONS = [
 const WA_SCENARIOS = [
   { id: "appt_booked", label: "Appointment Booked" },
   { id: "confirmed", label: "Confirmed / Will Come" },
+  { id: "followup", label: "Follow-up Reminder" },
   { id: "taken_time", label: "Taken Time — Ask Preferred Time" },
-  { id: "not_answered", label: "Not Answered — Callback" },
-  { id: "followup", label: "Follow-up" },
+  { id: "not_answering", label: "Not Answering — Callback" },
+  { id: "busy", label: "Busy — Ask When to Call" },
+  { id: "unreachable", label: "Unreachable — Share Alt Number" },
+  { id: "not_interested", label: "Not Interested — Hopeful Re-engagement" },
 ];
 
 const QUICK_RESPONSES = [
@@ -441,6 +451,110 @@ function getCallDirectionCounts(callList = []) {
   return { total: callList.length, incoming, outgoing };
 }
 
+function getCallHistorySummary(callList = []) {
+  const dir = getCallDirectionCounts(callList);
+  const sorted = (callList || [])
+    .slice()
+    .sort((a, b) => {
+      const ta = new Date(a?.started_at || a?.created_at || a?.updated_at || 0).getTime();
+      const tb = new Date(b?.started_at || b?.created_at || b?.updated_at || 0).getTime();
+      return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+    });
+  const lastCallIso = sorted[0]?.started_at || sorted[0]?.created_at || sorted[0]?.updated_at || null;
+  const recentDates = [];
+  const seen = new Set();
+  for (const c of sorted) {
+    const raw = c?.started_at || c?.created_at || c?.updated_at;
+    if (!raw) continue;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) continue;
+    const key = localDateKey(raw);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    recentDates.push(d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }));
+    if (recentDates.length >= 5) break;
+  }
+  return {
+    ...dir,
+    lastCallIso,
+    recentDates,
+    recentDatesText: recentDates.join(", "),
+  };
+}
+
+function parseRescheduleCount(notes) {
+  const m = String(notes || "").match(/\[Rescheduled:\s*(\d+)\]/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function incrementRescheduledInNotes(existingNotes) {
+  const nextCount = parseRescheduleCount(existingNotes) + 1;
+  const tag = `[Rescheduled: ${nextCount}]`;
+  const lines = String(existingNotes || "")
+    .split(/\r?\n/)
+    .filter((ln) => !/^\s*\[Rescheduled:\s*\d+\]\s*$/i.test(ln));
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  lines.push(tag);
+  return { notes: lines.join("\n").trim(), count: nextCount };
+}
+
+function extendFollowupDateIso(existingIso, addDays) {
+  const base = new Date();
+  base.setHours(10, 0, 0, 0);
+  if (existingIso) {
+    const parsed = new Date(existingIso);
+    if (!Number.isNaN(parsed.getTime())) {
+      const parsedDay = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 10, 0, 0, 0);
+      if (parsedDay.getTime() > base.getTime()) {
+        base.setTime(parsedDay.getTime());
+      }
+    }
+  }
+  base.setDate(base.getDate() + addDays);
+  return base.toISOString();
+}
+
+function computePreDateReminderIso(dateInputOrIso) {
+  if (!dateInputOrIso) {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(10, 0, 0, 0);
+    return tomorrow.toISOString();
+  }
+  let target;
+  const s = String(dateInputOrIso).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split("-").map(Number);
+    target = new Date(y, m - 1, d, 10, 0, 0, 0);
+  } else {
+    const parsed = new Date(s);
+    if (Number.isNaN(parsed.getTime())) {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(10, 0, 0, 0);
+      return tomorrow.toISOString();
+    }
+    target = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 10, 0, 0, 0);
+  }
+  const now = new Date();
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const targetMid = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0);
+  const diffDays = Math.round((targetMid.getTime() - todayMid.getTime()) / 86400000);
+  if (diffDays >= 2) {
+    target.setDate(target.getDate() - 1);
+  }
+  target.setHours(10, 0, 0, 0);
+  return target.toISOString();
+}
+
+function resolveWaSectionForLead(l, activeTab) {
+  const b = classifyLeadBucket(l);
+  if (b === "taken_time") return "taken_time";
+  if (activeTab && activeTab !== "all" && activeTab !== "followup") return activeTab;
+  const sec = getSectionKeyForLead(l);
+  return sec === "pending" ? "today" : sec;
+}
+
 function isPlayableRecordingUrl(url) {
   const s = String(url || "").trim().toLowerCase();
   return s.startsWith("http://") || s.startsWith("https://");
@@ -515,34 +629,19 @@ function mergeIntakeIntoNotes(existingNotes, answers) {
 }
 
 function buildWhatsAppMessage(scenario, lead, dateTimeStr) {
-  const name = lead?.patient_name || "there";
-  const hosp = String(lead?.hospital_code || "SMH").toUpperCase() === "SHH" ? "Santasa Hospital Hassan" : "Santasa Hospital Mysuru";
-  const when = String(dateTimeStr || "").trim() || (lead?.consultation_date ? formatShortDate(lead.consultation_date) : "[Date & Time]");
-  switch (scenario) {
-    case "appt_booked":
-      return `Namaskara ${name}, your fertility consultation appointment at ${hosp} is booked for ${when}. Please reply to confirm. For help, call us anytime.`;
-    case "confirmed":
-      return `Namaskara ${name}, thank you for confirming your visit to ${hosp} on ${when}. Please carry any previous scan or test reports. We look forward to assisting you.`;
-    case "taken_time":
-      return `Namaskara ${name}, thank you for speaking with ${hosp}. Whenever you are ready, please share your preferred date and time (${when}) for a consultation call or visit.`;
-    case "not_answered":
-      return `Namaskara ${name}, we tried calling you from ${hosp} regarding your fertility inquiry. Please let us know a convenient time to call you back.`;
-    case "followup":
-    default:
-      return `Namaskara ${name}, this is a gentle follow-up from ${hosp} regarding your fertility consultation. Would you like to schedule a visit on ${when}?`;
-  }
+  const sec = scenario === "not_answered" ? "not_answering" : (scenario || "followup");
+  const fupStr = String(dateTimeStr || "").trim() || (lead?.next_followup_at ? formatShortDate(lead.next_followup_at) : (lead?.consultation_date ? formatShortDate(lead.consultation_date) : ""));
+  return buildSectionWhatsAppMessage({
+    section: sec,
+    lead,
+    followupDate: fupStr,
+  });
 }
 
 async function upsertFollowupReminder(lead, statusLabel, dueIso = null, customNote = null) {
   if (!lead) return;
   try {
-    let dueAt = dueIso;
-    if (!dueAt) {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(10, 0, 0, 0);
-      dueAt = tomorrow.toISOString();
-    }
+    const dueAt = computePreDateReminderIso(dueIso);
     const nowIso = new Date().toISOString();
     const hospCode = String(lead.hospital_code || "SMH").toUpperCase();
     const p10 = core10(lead.primary_phone || lead.normalized_phone);
@@ -649,6 +748,17 @@ function ensureStyles() {
     .ma2-b-slate{background:#e2e8f0;color:#334155}.ma2-b-purple{background:#f3e8ff;color:#6b21a8}
     .ma2-b-red{background:#fee2e2;color:#991b1b}.ma2-b-gray{background:#f1f5f9;color:#475569}
     .ma2-calls-badge{background:#f0f9ff;border:1px solid #bae6fd;color:#0369a1;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px}
+    .ma2-wa-pill{background:#dcfce7;border:1px solid #86efac;color:#166534;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px}
+    .ma2-resched-pill{background:#fef3c7;border:1px solid #fde68a;color:#92400e;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px}
+    .ma2-ext-grp{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+    .ma2-ext-btn{border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer;line-height:1.2}
+    .ma2-ext-btn:hover{background:#dbeafe}
+    .ma2-call-hist{font-size:11px;color:#475569;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .ma2-input-req{border-color:#dc2626!important;box-shadow:0 0 0 3px rgba(220,38,38,.18)!important;background:#fef2f2!important}
+    .ma2-ni-banner{background:linear-gradient(90deg,#fff7ed 0%,#f0fdf4 100%);border:1px solid #fed7aa;border-radius:10px;padding:10px 12px;font-size:12px;color:#334155;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+    .ma2-ni-links{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+    .ma2-ni-links a{font-size:11.5px;font-weight:700;color:#1d4ed8;text-decoration:none;background:#fff;border:1px solid #cbd5e1;border-radius:999px;padding:3px 9px}
+    .ma2-ni-links a:hover{background:#eff6ff;border-color:#93c5fd}
     .ma2-rem{font-size:11.5px;color:#334155;background:#f8fafc;border-left:3px solid #cbd5e1;padding:4px 8px;border-radius:4px}
     .ma2-audio-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11px;color:#475569}
     .ma2-audio-row audio{height:28px;max-width:260px}
@@ -725,13 +835,19 @@ function renderImporterBox() {
 function renderDrawerModal(lead, callList) {
   if (!lead) return "";
   const p10 = core10(lead.primary_phone || lead.normalized_phone);
-  const counts = getCallDirectionCounts(callList);
+  const callHist = getCallHistorySummary(callList);
   const recs = getPlayableRecordings(callList);
   const b = classifyLeadBucket(lead);
   const fupVal = lead.next_followup_at ? localDateKey(lead.next_followup_at) : "";
   const consultVal = lead.consultation_date ? localDateKey(lead.consultation_date) : "";
+  const waMeta = getWaSendMeta(lead);
+  const reschedCount = parseRescheduleCount(lead.notes);
   const waMsg = _metaState.waMessage || buildWhatsAppMessage(_metaState.waScenario, lead, _metaState.waDateTime);
-  const waHref = p10 ? `https://wa.me/91${p10}?text=${encodeURIComponent(waMsg)}` : "#";
+  const waHref = p10 ? buildWaUrl(p10, waMsg) : "#";
+  const showBusyCallback = b === "busy" || _metaState.tab === "busy";
+  const busyCbLabel = lead.next_followup_at
+    ? formatShortDate(lead.next_followup_at)
+    : (lead.next_action || "Set Follow-up Date");
 
   return `
     <div class="ma2-overlay" id="ma2DrawerOverlay">
@@ -740,12 +856,21 @@ function renderDrawerModal(lead, callList) {
           <div>
             <div style="font-size:15px;font-weight:800">${esc(lead.patient_name || "Unnamed Patient")}</div>
             <div style="font-size:11.5px;color:#cbd5e1;margin-top:2px">
-              ${esc(p10 || "—")} · ${esc(String(lead.hospital_code || "").toUpperCase())} · 📞 ${counts.total} Calls (${counts.incoming} In • ${counts.outgoing} Out) · ${esc(bucketLabel(b))}
+              ${esc(p10 || "—")} · ${esc(String(lead.hospital_code || "").toUpperCase())} · 📞 ${callHist.total} Calls (${callHist.incoming} In • ${callHist.outgoing} Out) · ${esc(bucketLabel(b))}${waMeta.count > 0 ? ` · 💬 ${waMeta.count} WA sent` : ""}${reschedCount > 0 ? ` · Rescheduled: ${reschedCount}` : ""}
             </div>
           </div>
           <button type="button" class="ma2-btn ma2-btn-sm" id="ma2DrawerClose" style="background:#1e293b;color:#fff;border-color:#334155">✕ Close</button>
         </div>
         <div class="ma2-modal-body">
+          ${(callHist.recentDates.length > 0 || showBusyCallback || waMeta.count > 0)
+            ? `<div class="ma2-call-hist" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px">
+                ${callHist.recentDates.length > 0 ? `<span>📅 <strong>Calls on:</strong> ${esc(callHist.recentDatesText)}</span>` : `<span>No calls logged yet</span>`}
+                ${callHist.lastCallIso ? `<span>🕒 <strong>Last call:</strong> ${esc(formatShortDateTime(callHist.lastCallIso))}</span>` : ""}
+                ${showBusyCallback ? `<span>⏰ <strong>Callback:</strong> ${esc(busyCbLabel)}</span>` : ""}
+                ${waMeta.count > 0 ? `<span class="ma2-wa-pill" title="Last sent: ${esc(waMeta.lastLabel || "")}">💬 ${waMeta.count} WA sent</span>` : ""}
+              </div>`
+            : ""
+          }
           <div class="ma2-card" style="padding:10px;background:#f8fafc">
             <div class="ma2-row ma2-between" style="margin-bottom:8px">
               <div class="ma2-sec-title" style="margin:0">Quick Contact & Scenario WhatsApp</div>
@@ -766,14 +891,15 @@ function renderDrawerModal(lead, callList) {
                 <input type="text" id="ma2WaDateTime" class="ma2-input" value="${esc(_metaState.waDateTime)}" placeholder="e.g., Tomorrow 11:00 AM" />
               </div>
             </div>
-            <textarea id="ma2WaText" class="ma2-textarea" rows="2" style="width:100%;box-sizing:border-box;margin-bottom:6px">${esc(waMsg)}</textarea>
-            <div class="ma2-row" style="justify-content:flex-end">
+            <textarea id="ma2WaText" class="ma2-textarea" rows="3" style="width:100%;box-sizing:border-box;margin-bottom:6px">${esc(waMsg)}</textarea>
+            <div class="ma2-row ma2-between">
+              <span style="font-size:11px;color:#64748b">${waMeta.count > 0 ? `Sent ${waMeta.count}x · Last: ${esc(waMeta.lastLabel || "—")}` : "Personalized with patient name & branch details"}</span>
               <a id="ma2WaSendBtn" href="${esc(waHref)}" target="_blank" rel="noopener" class="ma2-btn ma2-btn-wa ma2-btn-sm">💬 Send WhatsApp</a>
             </div>
           </div>
 
           <div>
-            <div class="ma2-sec-title">1-Tap Patient Response (saves immediately)</div>
+            <div class="ma2-sec-title">1-Tap Patient Response (saves immediately — Follow-up & Taken Time require a Follow-up Date)</div>
             <div class="ma2-qr-grid">
               ${QUICK_RESPONSES.map((qr) => `
                 <button type="button" class="ma2-qr-btn ${qr.cls} ma2-qr-action" data-id="${esc(lead.id)}" data-qr="${qr.id}">
@@ -785,8 +911,13 @@ function renderDrawerModal(lead, callList) {
 
           <div class="ma2-form-grid">
             <div class="ma2-field">
-              <label>Follow-up Date</label>
-              <input type="date" id="ma2EdFollowup" class="ma2-input" value="${esc(fupVal)}" />
+              <label>Follow-up Date <span style="color:#dc2626">*</span> (reminder set 1 day before @ 10 AM)</label>
+              <input type="date" id="maDrFollowup" class="ma2-input" value="${esc(fupVal)}" />
+              <div class="ma2-ext-grp" style="margin-top:5px">
+                <span style="font-size:10.5px;color:#64748b;font-weight:600">Need more time:</span>
+                ${[1, 3, 7, 14].map((d) => `<button type="button" class="ma2-ext-btn" data-id="${esc(lead.id)}" data-days="${d}">+${d}d</button>`).join("")}
+                ${reschedCount > 0 ? `<span class="ma2-resched-pill">Rescheduled: ${reschedCount}</span>` : ""}
+              </div>
             </div>
             <div class="ma2-field">
               <label>Consultation Date</label>
@@ -1222,6 +1353,20 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
         `).join("")}
       </div>
 
+      ${!lockedBranch && _metaState.tab === "not_interested"
+        ? `<div class="ma2-ni-banner">
+            <div>
+              <strong>🌱 Hopeful Re-engagement Mode:</strong> Every <strong>💬 WhatsApp</strong> click sends a personalized, zero-pressure message highlighting <strong>Dr. Sowmya Dinesh H R (25+ yrs)</strong> & <strong>Dr. Yogitha Rao Mudradi (22+ yrs)</strong> inviting them for just one hopeful consultation.
+            </div>
+            <div class="ma2-ni-links">
+              <a href="${esc(SANTASA_BRAND.website)}" target="_blank" rel="noopener">🌐 Website</a>
+              <a href="${esc(SANTASA_BRAND.instagram)}" target="_blank" rel="noopener">📸 Instagram</a>
+              <a href="${esc(SANTASA_BRAND.youtube)}" target="_blank" rel="noopener">▶ YouTube</a>
+            </div>
+          </div>`
+        : ""
+      }
+
       <div class="ma2-filters">
         ${!lockedBranch
           ? `<div class="ma2-branch-grp">
@@ -1262,12 +1407,18 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
           : pageItems.map((l) => {
               const p10 = core10(l.primary_phone || l.normalized_phone);
               const lc = getCalls(l);
-              const cDir = getCallDirectionCounts(lc);
+              const callHist = getCallHistorySummary(lc);
               const recs = getPlayableRecordings(lc);
               const b = classifyLeadBucket(l);
               const ageMar = [l.age ? `${l.age}y` : "", l.years_of_marriage ? `Married ${l.years_of_marriage}` : ""].filter(Boolean).join(" • ");
               const remText = String(l.patient_response || l.next_action || "").trim();
               const shortRem = remText.length > 140 ? `${remText.slice(0, 140)}…` : remText;
+              const waSec = resolveWaSectionForLead(l, _metaState.tab);
+              const waMeta = getWaSendMeta(l);
+              const isFupCard = isFollowupSectionLead(l);
+              const reschedCount = parseRescheduleCount(l.notes);
+              const showBusyCb = b === "busy" || _metaState.tab === "busy";
+              const busyCbText = l.next_followup_at ? formatShortDate(l.next_followup_at) : (l.next_action || "");
               return `
                 <div class="ma2-lead" data-lead-id="${esc(l.id)}">
                   <div class="ma2-lead-top">
@@ -1275,7 +1426,9 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
                       <div class="ma2-row" style="gap:6px">
                         <button type="button" class="ma2-lead-name ma2-open-drawer" data-id="${esc(l.id)}">${esc(l.patient_name || "Unnamed Patient")}</button>
                         <span class="ma2-badge ${bucketBadgeClass(b)}">${esc(bucketLabel(b))}</span>
-                        <span class="ma2-calls-badge">📞 ${cDir.total} Calls (${cDir.incoming} In • ${cDir.outgoing} Out)</span>
+                        <span class="ma2-calls-badge">📞 ${callHist.total} Calls (${callHist.incoming} In • ${callHist.outgoing} Out)</span>
+                        ${waMeta.count > 0 ? `<span class="ma2-wa-pill" title="Last sent: ${esc(waMeta.lastLabel || "")}">💬 ${waMeta.count} WA sent</span>` : ""}
+                        ${reschedCount > 0 ? `<span class="ma2-resched-pill">Rescheduled: ${reschedCount}</span>` : ""}
                         ${!lockedBranch ? `<span class="ma2-badge ma2-b-gray">${esc(String(l.hospital_code || "").toUpperCase())}</span>` : ""}
                       </div>
                       <div class="ma2-meta" style="margin-top:3px">
@@ -1286,13 +1439,29 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
                         ${l.next_followup_at ? `<span>🔁 F/U: ${esc(formatShortDate(l.next_followup_at))}</span>` : ""}
                         <span>🗓 ${esc(formatShortDate(l.created_at))}</span>
                       </div>
+                      ${(callHist.recentDates.length > 0 || showBusyCb)
+                        ? `<div class="ma2-call-hist" style="margin-top:3px">
+                            ${callHist.recentDates.length > 0 ? `<span>📅 Calls on: <strong>${esc(callHist.recentDatesText)}</strong></span>` : ""}
+                            ${showBusyCb && busyCbText ? `<span>⏰ Callback: <strong>${esc(busyCbText)}</strong></span>` : ""}
+                            ${showBusyCb && !busyCbText && callHist.lastCallIso ? `<span>🕒 Last call: ${esc(formatShortDate(callHist.lastCallIso))}</span>` : ""}
+                          </div>`
+                        : ""
+                      }
                     </div>
                     <div class="ma2-row">
                       ${p10 ? `<a href="tel:+91${esc(p10)}" class="ma2-btn ma2-btn-sm ma2-btn-primary">📞 Call</a>` : ""}
+                      ${p10 ? `<button type="button" class="ma2-btn ma2-btn-sm ma2-btn-wa ma2-wa-card-btn" data-id="${esc(l.id)}" data-section="${esc(waSec)}">💬 WhatsApp</button>` : ""}
                       <button type="button" class="ma2-btn ma2-btn-sm ma2-open-questions" data-id="${esc(l.id)}">❓ Questions</button>
                       <button type="button" class="ma2-btn ma2-btn-sm ma2-open-drawer" data-id="${esc(l.id)}">Open Lead →</button>
                     </div>
                   </div>
+                  ${isFupCard
+                    ? `<div class="ma2-ext-grp">
+                        <span style="font-size:10.5px;color:#64748b;font-weight:600">Need more time:</span>
+                        ${[1, 3, 7, 14].map((d) => `<button type="button" class="ma2-ext-btn" data-id="${esc(l.id)}" data-days="${d}">+${d}d</button>`).join("")}
+                      </div>`
+                    : ""
+                  }
                   ${shortRem ? `<div class="ma2-rem">${esc(shortRem)}</div>` : ""}
                   ${recs.length > 0
                     ? `<div class="ma2-audio-row">
@@ -1521,15 +1690,73 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     notify("Exported Telecaller Scorecard CSV", "success");
   });
 
+  // Quick WhatsApp Button on every lead card
+  bodyEl.querySelectorAll(".ma2-wa-card-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-id");
+      const sec = btn.getAttribute("data-section") || "followup";
+      const lead = findLead(id);
+      if (!lead) return;
+      const p10 = core10(lead.primary_phone || lead.normalized_phone);
+      if (!p10) {
+        notify("No valid 10-digit phone number for WhatsApp.", "error");
+        return;
+      }
+      const msg = buildSectionWhatsAppMessage({
+        section: sec,
+        lead,
+        followupDate: lead.next_followup_at ? formatShortDate(lead.next_followup_at) : "",
+      });
+      const url = buildWaUrl(p10, msg);
+      window.open(url, "_blank", "noopener");
+      const meta = await recordWaSend(supabase, lead, sec);
+      notify(`WhatsApp opened for ${lead.patient_name || p10} (${meta?.count || 1} WA sent)`, "success");
+      if (onRefresh) onRefresh(false);
+    });
+  });
+
+  // Unlimited "Need More Time" Quick-Extend (+1d / +3d / +7d / +14d) on cards & drawer
+  bodyEl.querySelectorAll(".ma2-ext-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-id");
+      const days = parseInt(btn.getAttribute("data-days") || "0", 10);
+      const lead = findLead(id);
+      if (!lead || !days) return;
+      const newIso = extendFollowupDateIso(lead.next_followup_at, days);
+      const { notes: newNotes, count } = incrementRescheduledInNotes(lead.notes);
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase
+        .from("leads")
+        .update({ next_followup_at: newIso, notes: newNotes, updated_at: nowIso })
+        .eq("id", id);
+      if (error) {
+        notify(`Reschedule failed: ${error.message}`, "error");
+        return;
+      }
+      lead.next_followup_at = newIso;
+      lead.notes = newNotes;
+      await upsertFollowupReminder(lead, lead.lead_status || "Follow-up", newIso);
+      const fupEl = bodyEl.querySelector("#maDrFollowup");
+      if (fupEl && String(_metaState.drawerLeadId) === String(id)) {
+        fupEl.value = localDateKey(newIso);
+        fupEl.classList.remove("ma2-input-req");
+      }
+      notify(`Rescheduled +${days}d → ${formatShortDate(newIso)} [Rescheduled: ${count}]`, "success");
+      if (onRefresh) onRefresh(true);
+    });
+  });
+
   // Open Lead Drawer
   bodyEl.querySelectorAll(".ma2-open-drawer").forEach((el) => {
     el.addEventListener("click", () => {
       const id = el.getAttribute("data-id");
       const lead = findLead(id);
+      const defaultScen = lead ? resolveWaSectionForLead(lead, _metaState.tab) : "appt_booked";
+      const validScen = WA_SCENARIOS.some((s) => s.id === defaultScen) ? defaultScen : "followup";
       _metaState.drawerLeadId = id;
-      _metaState.waScenario = "appt_booked";
-      _metaState.waDateTime = "";
-      _metaState.waMessage = lead ? buildWhatsAppMessage("appt_booked", lead, "") : "";
+      _metaState.waScenario = validScen;
+      _metaState.waDateTime = lead?.next_followup_at ? formatShortDate(lead.next_followup_at) : "";
+      _metaState.waMessage = lead ? buildWhatsAppMessage(validScen, lead, _metaState.waDateTime) : "";
       if (onRefresh) onRefresh(false);
     });
   });
@@ -1541,6 +1768,14 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     if (e.target.id === "ma2DrawerOverlay") closeDrawer();
   });
 
+  // Clear required highlight on Follow-up Date change
+  bodyEl.querySelector("#maDrFollowup")?.addEventListener("input", (e) => {
+    if (e.target.value) e.target.classList.remove("ma2-input-req");
+  });
+  bodyEl.querySelector("#maDrFollowup")?.addEventListener("change", (e) => {
+    if (e.target.value) e.target.classList.remove("ma2-input-req");
+  });
+
   // Scenario WhatsApp controls inside Drawer
   const syncWaLink = () => {
     const lead = findLead(_metaState.drawerLeadId);
@@ -1548,7 +1783,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     const txt = bodyEl.querySelector("#ma2WaText")?.value || "";
     _metaState.waMessage = txt;
     const sendBtn = bodyEl.querySelector("#ma2WaSendBtn");
-    if (sendBtn && p10) sendBtn.href = `https://wa.me/91${p10}?text=${encodeURIComponent(txt)}`;
+    if (sendBtn && p10) sendBtn.href = buildWaUrl(p10, txt);
   };
   bodyEl.querySelector("#ma2WaScenario")?.addEventListener("change", (e) => {
     const lead = findLead(_metaState.drawerLeadId);
@@ -1570,6 +1805,13 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     syncWaLink();
   });
   bodyEl.querySelector("#ma2WaText")?.addEventListener("input", syncWaLink);
+  bodyEl.querySelector("#ma2WaSendBtn")?.addEventListener("click", async () => {
+    const lead = findLead(_metaState.drawerLeadId);
+    if (!lead) return;
+    const meta = await recordWaSend(supabase, lead, _metaState.waScenario || "followup");
+    notify(`WhatsApp tracked (${meta?.count || 1} WA sent)`, "success");
+    setTimeout(() => { if (onRefresh) onRefresh(false); }, 150);
+  });
 
   // 1-Tap Patient Response Buttons
   bodyEl.querySelectorAll(".ma2-qr-action").forEach((btn) => {
@@ -1580,14 +1822,25 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
       const lead = findLead(id);
       if (!qr || !lead) return;
 
+      const fupEl = bodyEl.querySelector("#maDrFollowup");
+      const fupInput = fupEl?.value?.trim() || "";
+      if ((qr.id === "followup" || qr.id === "taken_time") && !fupInput) {
+        notify("Pick a Follow-up Date first!", "error");
+        if (fupEl) {
+          fupEl.classList.add("ma2-input-req");
+          fupEl.focus();
+          fupEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       const payload = { lead_status: qr.status, updated_at: nowIso };
       if (qr.id === "converted") payload.conversion_status = "Converted";
-      let dueIso = null;
+      let targetDateIso = null;
       if (qr.remind) {
-        const fupInput = bodyEl.querySelector("#ma2EdFollowup")?.value;
         const consultInput = bodyEl.querySelector("#ma2EdConsult")?.value;
-        dueIso = (qr.id === "appt_booked" && consultInput)
+        targetDateIso = (qr.id === "appt_booked" && consultInput)
           ? new Date(`${consultInput}T10:00:00`).toISOString()
           : fupInput
             ? new Date(`${fupInput}T10:00:00`).toISOString()
@@ -1597,7 +1850,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
                 t.setHours(10, 0, 0, 0);
                 return t.toISOString();
               })();
-        if (!lead.next_followup_at || fupInput) payload.next_followup_at = dueIso;
+        if (!lead.next_followup_at || fupInput) payload.next_followup_at = targetDateIso;
       }
 
       const { error } = await supabase.from("leads").update(payload).eq("id", id);
@@ -1606,9 +1859,13 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
         return;
       }
       if (qr.remind) {
-        await upsertFollowupReminder(lead, qr.status, dueIso);
+        await upsertFollowupReminder(lead, qr.status, targetDateIso);
       }
-      notify(`Marked as ${qr.status}${qr.remind ? " + Follow-up reminder added" : ""}`, "success");
+      const remIso = qr.remind ? computePreDateReminderIso(targetDateIso) : null;
+      notify(
+        `Marked as ${qr.status}${qr.remind ? ` + Reminder set for ${formatShortDate(remIso)} 10:00 AM` : ""}`,
+        "success"
+      );
       _metaState.drawerLeadId = null;
       _metaState.tab = qr.targetTab;
       if (onRefresh) onRefresh(true);
@@ -1619,7 +1876,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
   bodyEl.querySelector("#ma2SaveLeadBtn")?.addEventListener("click", async (e) => {
     const id = e.currentTarget.getAttribute("data-id");
     const lead = findLead(id);
-    const fupVal = bodyEl.querySelector("#ma2EdFollowup")?.value;
+    const fupVal = bodyEl.querySelector("#maDrFollowup")?.value;
     const consultVal = bodyEl.querySelector("#ma2EdConsult")?.value;
     const payload = {
       next_followup_at: fupVal ? new Date(`${fupVal}T10:00:00`).toISOString() : null,
