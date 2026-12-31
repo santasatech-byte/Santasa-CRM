@@ -3274,8 +3274,63 @@ body.admin-only-mode #navReviews,
 body.admin-only-mode #navReminders,
 body.admin-only-mode #adminTenantSwitcherSection,
 body.admin-only-mode .admin-tabs-nav,
-body.admin-only-mode .admin-header-bar {
+body.admin-only-mode .admin-header-bar,
+body.admin-only-mode .admin-header-banner,
+body.admin-only-mode #persistentMissedCallBanner {
   display: none !important;
+}
+
+body.admin-only-mode .sar-hero-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #134e4a 100%);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+  color: #f8fafc;
+}
+
+body.admin-only-mode .sar-hero-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+body.admin-only-mode .sar-hero-bar .sar-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+body.admin-only-mode .sar-hero-bar .sar-tab-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+body.admin-only-mode .sar-hero-bar .sar-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+body.admin-only-mode .sar-hero-bar .sar-tab-btn.active {
+  background: linear-gradient(135deg, #0d9488, #0891b2) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.35);
 }
 
 body.admin-only-mode .hummatic-navbar {

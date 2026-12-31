@@ -2456,12 +2456,15 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   root.innerHTML = `
     <div class="sar-wrap">
-      <div class="sar-toolbar">
+      <div class="sar-hero-bar">
+        <div class="sar-hero-brand">🛡 Control Center</div>
         <div class="sar-btn-group">${tabsHtml}</div>
-        <div class="sar-controls">
-          <input id="sarUnifiedSearch" type="text" class="hummatic-input" placeholder="Search name, phone, status..." value="${escapeHtml(_state.unifiedSearch)}" style="width:200px;" />
-          <select id="sarUnifiedScope" class="hummatic-select" style="width:190px;">${hospOpts}</select>
-          <select id="sarUnifiedDevice" class="hummatic-select" style="width:190px;">${deviceOpts}</select>
+      </div>
+      <div class="sar-toolbar" style="justify-content:flex-end;">
+        <div class="sar-controls" style="width:100%;justify-content:flex-start;">
+          <input id="sarUnifiedSearch" type="text" class="hummatic-input" placeholder="Search name, phone, status..." value="${escapeHtml(_state.unifiedSearch)}" style="width:210px;" />
+          <select id="sarUnifiedScope" class="hummatic-select" style="width:200px;">${hospOpts}</select>
+          <select id="sarUnifiedDevice" class="hummatic-select" style="width:200px;">${deviceOpts}</select>
           <span class="badge-pill completed" title="Supabase Realtime auto-refresh active">🟢 Live</span>
           <button id="sarUnifiedRefresh" class="sar-btn">↻ Refresh</button>
         </div>
