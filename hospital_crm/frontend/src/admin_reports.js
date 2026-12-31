@@ -10,7 +10,7 @@
 // ============================================================================
 import { supabase } from "./supabase.js";
 import { renderMetaAdsPanel, bindMetaAdsEvents, fetchAllSantasaLeads } from "./meta_ads.js";
-import { computeAdminComplaints, renderComplaintsPanel, bindComplaintsEvents } from "./admin_complaints.js";
+import { computeAdminComplaints, renderComplaintsPanel, bindComplaintsEvents, countActiveComplaints } from "./admin_complaints.js";
 
 export const HOSPITAL_CODES = ["SSM", "SHH", "SMH", "EDC"];
 
@@ -86,6 +86,7 @@ const _state = {
   complaintsFilter: "all", // all | critical | warn
   eodSectionFilter: "all", // all | daily | weekly | monthly
   unifiedScope: "ALL",
+  unifiedDevice: "ALL",
   unifiedSearch: "",
   phoneTrackerDevice: "ALL", // ALL | <hospitalCode>::<deviceId|desk:label>
   phoneTrackerChannel: "calls", // calls | sms | whatsapp | email
@@ -908,6 +909,70 @@ function filterByScopeAndSearch(items, getPhoneOrText) {
   });
 }
 
+function getUnifiedDeviceHeartbeat(deviceId = _state.unifiedDevice) {
+  if (!deviceId || deviceId === "ALL") return null;
+  const hbs = Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [];
+  return hbs.find((hb) => hb.device_id === deviceId) || null;
+}
+
+function callMatchesUnifiedDevice(call, deviceId = _state.unifiedDevice) {
+  if (!deviceId || deviceId === "ALL") return true;
+  if (!call) return false;
+  const cDev = String(
+    call.device_id || call.provider_metadata?.device_id || call.raw_metadata?.device_id || call.metadata?.device_id || ""
+  ).trim();
+  if (cDev && cDev === deviceId) return true;
+  const hb = getUnifiedDeviceHeartbeat(deviceId);
+  const targetDesk = String(hb?.desk_label || "").trim().toLowerCase();
+  if (targetDesk) {
+    const callDesk = extractDeskLabel(call).toLowerCase();
+    if (callDesk && callDesk === targetDesk) return true;
+  }
+  return false;
+}
+
+function getDeviceCallPhoneSet(deviceId = _state.unifiedDevice) {
+  const phones = new Set();
+  if (!deviceId || deviceId === "ALL") return phones;
+  const calls = Array.isArray(_state.data?.calls) ? _state.data.calls : [];
+  for (const c of calls) {
+    if (!callMatchesUnifiedDevice(c, deviceId)) continue;
+    const p10 = normalizePhone10(c.phone_number);
+    if (p10) phones.add(p10);
+  }
+  return phones;
+}
+
+function leadMatchesUnifiedDevice(lead, deviceId = _state.unifiedDevice, phoneSet = null) {
+  if (!deviceId || deviceId === "ALL") return true;
+  if (!lead) return false;
+  const p10 = normalizePhone10(lead.primary_phone || lead.normalized_phone || lead.phone || "");
+  const set = phoneSet || getDeviceCallPhoneSet(deviceId);
+  if (p10 && set.has(p10)) return true;
+  const hb = getUnifiedDeviceHeartbeat(deviceId);
+  const email = String(hb?.executive_email || "").trim().toLowerCase();
+  const desk = String(hb?.desk_label || "").trim().toLowerCase();
+  const assigned = String(lead.assigned_to_email || "").toLowerCase();
+  const notes = String(lead.notes || "").toLowerCase();
+  if (email && (assigned.includes(email) || notes.includes(email))) return true;
+  if (desk && notes.includes(desk)) return true;
+  return false;
+}
+
+function getFilteredUnifiedComplaints() {
+  const deviceId = _state.unifiedDevice || "ALL";
+  const allHbs = Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [];
+  const allCalls = Array.isArray(_state.data?.calls) ? _state.data.calls : [];
+  const heartbeats = deviceId === "ALL" ? allHbs : allHbs.filter((hb) => hb.device_id === deviceId);
+  const calls = deviceId === "ALL" ? allCalls : allCalls.filter((c) => callMatchesUnifiedDevice(c, deviceId));
+  return computeAdminComplaints({
+    heartbeats,
+    calls,
+    scope: _state.unifiedScope,
+    search: _state.unifiedSearch,
+  });
+}
+
 // Pure-JS STORE ZIP builder + Single/Bulk Recording Download helpers
 const CRC32_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -1068,7 +1133,10 @@ async function downloadBulkRecordingsZip(callsList, scopeLabel = "ALL", statusEl
 }
 
 function renderUnifiedCallsPanel(recordingsOnly = false) {
-  let rows = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
+  let rows = filterByScopeAndSearch(
+    _state.data.calls.filter((c) => callMatchesUnifiedDevice(c)),
+    (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`
+  );
   if (recordingsOnly) {
     rows = rows.filter((c) => Boolean(c.recording_url));
   }
@@ -1141,7 +1209,11 @@ function normalizePhone10(phone) {
 }
 
 function renderUnifiedLeadsPanel() {
-  const rows = filterByScopeAndSearch(_state.data.leads, (l) => `${l.patient_name || ""} ${l.primary_phone || ""} ${l.treatment || ""} ${l.lead_status || ""}`);
+  const phoneSet = getDeviceCallPhoneSet();
+  const rows = filterByScopeAndSearch(
+    _state.data.leads.filter((l) => leadMatchesUnifiedDevice(l, _state.unifiedDevice, phoneSet)),
+    (l) => `${l.patient_name || ""} ${l.primary_phone || ""} ${l.treatment || ""} ${l.lead_status || ""}`
+  );
   if (!rows.length) {
     return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No leads match the current filter.</p></div>`;
   }
@@ -1902,7 +1974,7 @@ function renderSubPillsHtml(groupKey, items, activeId) {
 
 function renderSlaBannerHtml(complaints = []) {
   const sla = computeSlaMetrics(_state.unifiedScope);
-  const compCount = Array.isArray(complaints) ? complaints.length : 0;
+  const compCount = Array.isArray(complaints) ? countActiveComplaints(complaints) : 0;
   const critCount = compCount > 0 ? complaints.filter((c) => c.severity === "critical").length : 0;
   const hasAlert = sla.missedBreaches > 0 || sla.msgBreaches > 0 || sla.offlinePhones > 0 || compCount > 0;
   const compLink = compCount > 0
@@ -2313,31 +2385,35 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   await fetchAdminControlCenterData({ force: Boolean(options.force) });
 
-  const useExactAll = _state.unifiedScope === "ALL" && !_state.unifiedSearch.trim();
+  const devicePhoneSet = getDeviceCallPhoneSet();
+  const deviceCalls = _state.unifiedDevice === "ALL"
+    ? _state.data.calls
+    : _state.data.calls.filter((c) => callMatchesUnifiedDevice(c));
+  const deviceLeads = _state.unifiedDevice === "ALL"
+    ? _state.data.leads
+    : _state.data.leads.filter((l) => leadMatchesUnifiedDevice(l, _state.unifiedDevice, devicePhoneSet));
+
+  const useExactAll = _state.unifiedScope === "ALL" && _state.unifiedDevice === "ALL" && !_state.unifiedSearch.trim();
   const callsCount = useExactAll && typeof _state.counts.calls === "number"
     ? _state.counts.calls
-    : filterByScopeAndSearch(_state.data.calls, () => "").length;
+    : filterByScopeAndSearch(deviceCalls, () => "").length;
   const leadsCount = useExactAll && typeof _state.counts.leads === "number"
     ? _state.counts.leads
-    : filterByScopeAndSearch(_state.data.leads, () => "").length;
+    : filterByScopeAndSearch(deviceLeads, () => "").length;
   const fupCount = useExactAll && typeof _state.counts.followups === "number"
     ? _state.counts.followups
     : filterByScopeAndSearch(_state.data.followups, () => "").length;
   const remCount = useExactAll && typeof _state.counts.reminders === "number"
     ? _state.counts.reminders
     : filterByScopeAndSearch(_state.data.reminders, () => "").length;
-  const recCount = filterByScopeAndSearch(_state.data.calls.filter((c) => Boolean(c.recording_url)), () => "").length;
+  const recCount = filterByScopeAndSearch(deviceCalls.filter((c) => Boolean(c.recording_url)), () => "").length;
   const phoneMsgCount = useExactAll && typeof _state.counts.deviceMessages === "number"
     ? _state.counts.deviceMessages
     : filterByScopeAndSearch(_state.data.deviceMessages, () => "").length;
 
-  const initialComplaints = computeAdminComplaints({
-    heartbeats: _state.data.deviceHeartbeats,
-    calls: _state.data.calls,
-    scope: _state.unifiedScope,
-    search: _state.unifiedSearch,
-  });
-  const critComplaints = initialComplaints.filter((c) => c.severity === "critical").length;
+  const initialComplaints = getFilteredUnifiedComplaints();
+  const activeComplaintsCount = countActiveComplaints(initialComplaints);
+  const critComplaints = activeComplaintsCount > 0 ? initialComplaints.filter((c) => c.severity === "critical").length : 0;
 
   const hospOpts = [
     `<option value="ALL" ${_state.unifiedScope === "ALL" ? "selected" : ""}>🌐 All 4 Hospitals</option>`,
@@ -2346,13 +2422,25 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     ),
   ].join("");
 
+  const scopedHbs = (Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [])
+    .filter((hb) => _state.unifiedScope === "ALL" || resolveHospitalCode(hb) === _state.unifiedScope);
+  const deviceOpts = [
+    `<option value="ALL" ${_state.unifiedDevice === "ALL" ? "selected" : ""}>📱 All Mobiles</option>`,
+    ...scopedHbs.map((hb) => {
+      const id = String(hb.device_id || "").trim();
+      const label = hb.desk_label || (id ? id.slice(0, 8) : "Phone");
+      const code = resolveHospitalCode(hb);
+      return `<option value="${escapeHtml(id)}" ${_state.unifiedDevice === id ? "selected" : ""}>${escapeHtml(label)} (${code})</option>`;
+    }),
+  ].join("");
+
   const tabs = [
     { id: "overview", label: "🌐 Overview" },
     {
       id: "complaints",
       label: "🚨 Complaints",
-      count: initialComplaints.length > 0 ? initialComplaints.length : undefined,
-      badgeClass: critComplaints > 0 ? "sar-badge-crit" : initialComplaints.length > 0 ? "sar-badge-warn" : "",
+      count: activeComplaintsCount > 0 ? activeComplaintsCount : undefined,
+      badgeClass: critComplaints > 0 ? "sar-badge-crit" : activeComplaintsCount > 0 ? "sar-badge-warn" : "",
     },
     { id: "calls-hub", label: "📞 Calls & Rec", count: callsCount },
     { id: "leads-hub", label: "🎯 Leads & Meta" },
@@ -2373,6 +2461,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
         <div class="sar-controls">
           <input id="sarUnifiedSearch" type="text" class="hummatic-input" placeholder="Search name, phone, status..." value="${escapeHtml(_state.unifiedSearch)}" style="width:200px;" />
           <select id="sarUnifiedScope" class="hummatic-select" style="width:190px;">${hospOpts}</select>
+          <select id="sarUnifiedDevice" class="hummatic-select" style="width:190px;">${deviceOpts}</select>
           <span class="badge-pill completed" title="Supabase Realtime auto-refresh active">🟢 Live</span>
           <button id="sarUnifiedRefresh" class="sar-btn">↻ Refresh</button>
         </div>
@@ -2391,12 +2480,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     if (_state.unifiedTab === "overview") {
       bodyEl.innerHTML = renderNetworkOverviewPanel();
     } else if (_state.unifiedTab === "complaints") {
-      const complaints = computeAdminComplaints({
-        heartbeats: _state.data.deviceHeartbeats,
-        calls: _state.data.calls,
-        scope: _state.unifiedScope,
-        search: _state.unifiedSearch,
-      });
+      const complaints = getFilteredUnifiedComplaints();
       bodyEl.innerHTML = renderComplaintsPanel({
         complaints,
         activeFilter: _state.complaintsFilter || "all",
@@ -2407,6 +2491,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
           _state.complaintsFilter = nextFilter || "all";
           renderUnifiedBody();
         },
+        onResolutionChange: () => renderUnifiedAdminCenter(root, { force: false }),
         onOpenCalls: (hospCode) => {
           if (hospCode) {
             _state.unifiedScope = hospCode;
@@ -2447,14 +2532,22 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       if (_state.leadsSubTab === "leads") {
         bodyEl.innerHTML = subPills + renderUnifiedLeadsPanel();
       } else {
+        const metaLeadsSource = _state.data.metaLeads || _state.data.leads;
+        const metaPhoneSet = getDeviceCallPhoneSet();
+        const filteredMetaLeads = _state.unifiedDevice === "ALL"
+          ? metaLeadsSource
+          : metaLeadsSource.filter((l) => leadMatchesUnifiedDevice(l, _state.unifiedDevice, metaPhoneSet));
+        const filteredMetaCalls = _state.unifiedDevice === "ALL"
+          ? _state.data.calls
+          : _state.data.calls.filter((c) => callMatchesUnifiedDevice(c));
         bodyEl.innerHTML = subPills + renderMetaAdsPanel({
-          leads: _state.data.metaLeads || _state.data.leads,
-          calls: _state.data.calls,
+          leads: filteredMetaLeads,
+          calls: filteredMetaCalls,
           search: _state.unifiedSearch,
         });
         bindMetaAdsEvents(bodyEl, {
-          leads: _state.data.metaLeads || _state.data.leads,
-          calls: _state.data.calls,
+          leads: filteredMetaLeads,
+          calls: filteredMetaCalls,
           onRefresh: (force) => (force ? renderUnifiedAdminCenter(root, { force: true }) : renderUnifiedBody()),
           onToast: notify,
           onWhatsApp: (item) => triggerWhatsApp(item),
@@ -2540,7 +2633,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     bodyEl.querySelectorAll(".sar-u-wa").forEach((btn) => {
       btn.addEventListener("click", () => {
         const isRec = btn.getAttribute("data-kind") === "rec";
-        const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
+        const list = filterByScopeAndSearch(_state.data.calls.filter((c) => callMatchesUnifiedDevice(c)), (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
         const filtered = isRec ? list.filter((c) => Boolean(c.recording_url)) : list;
         const c = filtered[Number(btn.getAttribute("data-idx"))];
         if (c) {
@@ -2556,7 +2649,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     bodyEl.querySelectorAll(".sar-u-dl").forEach((btn) => {
       btn.addEventListener("click", () => {
         const isRec = btn.getAttribute("data-kind") === "rec";
-        const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
+        const list = filterByScopeAndSearch(_state.data.calls.filter((c) => callMatchesUnifiedDevice(c)), (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`);
         const filtered = isRec ? list.filter((c) => Boolean(c.recording_url)) : list;
         const idx = Number(btn.getAttribute("data-idx"));
         if (filtered[idx]) downloadSingleRecording(filtered[idx], idx);
@@ -2569,7 +2662,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       });
     });
     bodyEl.querySelector("#sarBulkDlSelectedBtn")?.addEventListener("click", () => {
-      const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`).filter((c) => Boolean(c.recording_url));
+      const list = filterByScopeAndSearch(_state.data.calls.filter((c) => callMatchesUnifiedDevice(c)), (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`).filter((c) => Boolean(c.recording_url));
       const selected = [];
       bodyEl.querySelectorAll(".sar-rec-chk:checked").forEach((cb) => {
         const c = list[Number(cb.getAttribute("data-idx"))];
@@ -2578,7 +2671,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       downloadBulkRecordingsZip(selected, _state.unifiedScope, bodyEl.querySelector("#sarBulkDlStatus"));
     });
     bodyEl.querySelector("#sarBulkDlAllBtn")?.addEventListener("click", () => {
-      const list = filterByScopeAndSearch(_state.data.calls, (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`)
+      const list = filterByScopeAndSearch(_state.data.calls.filter((c) => callMatchesUnifiedDevice(c)), (c) => `${c.patient_name || ""} ${c.phone_number || ""} ${c.status || ""}`)
         .filter((c) => Boolean(c.recording_url))
         .slice(0, 150);
       downloadBulkRecordingsZip(list, _state.unifiedScope, bodyEl.querySelector("#sarBulkDlStatus"));
@@ -2837,7 +2930,13 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
 
   root.querySelector("#sarUnifiedScope")?.addEventListener("change", (e) => {
     _state.unifiedScope = e.target.value || "ALL";
+    _state.unifiedDevice = "ALL";
     _state.reportScope = _state.unifiedScope;
+    renderUnifiedAdminCenter(root);
+  });
+
+  root.querySelector("#sarUnifiedDevice")?.addEventListener("change", (e) => {
+    _state.unifiedDevice = e.target.value || "ALL";
     renderUnifiedAdminCenter(root);
   });
 

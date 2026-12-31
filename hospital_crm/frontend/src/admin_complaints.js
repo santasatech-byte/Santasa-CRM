@@ -3,8 +3,10 @@
 // Pure, read-only analyzer over `device_heartbeats` & `calls` rows.
 // Exports:
 //   - computeAdminComplaints({ heartbeats, calls, scope, search })
+//   - getResolvedComplaintsMap()
+//   - countActiveComplaints(complaints)
 //   - renderComplaintsPanel({ complaints, activeFilter })
-//   - bindComplaintsEvents(bodyEl, { complaints, onFilterChange, onOpenCalls, onToast })
+//   - bindComplaintsEvents(bodyEl, { complaints, onFilterChange, onOpenCalls, onToast, onResolutionChange })
 // ============================================================================
 
 const TARGET_APK_VERSION = "1.6.6";
@@ -12,6 +14,7 @@ const OFFLINE_WARN_MS = 45 * 60 * 1000;
 const OFFLINE_CRIT_MS = 24 * 60 * 60 * 1000;
 const RECORDING_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const DUPLICATE_LOOKBACK_MS = 72 * 60 * 60 * 1000;
+const RESOLVED_STORAGE_KEY = "sar_resolved_complaints_v1";
 
 const HOSPITAL_META = {
   SSM: { code: "SSM", name: "SSM Multi Speciality, Hassan", color: "#0891b2" },
@@ -64,6 +67,51 @@ function formatAge(ms) {
   return `${days}d ${hrs % 24}h ago`;
 }
 
+function formatDetectedDateTime(value) {
+  if (!value || value === "Never connected") return "Never connected";
+  const ms = parseTimestamp(value);
+  if (ms === null) return String(value);
+  try {
+    return new Intl.DateTimeFormat("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString("en-IN");
+  }
+}
+
+export function getResolvedComplaintsMap() {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(RESOLVED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveResolvedComplaintsMap(map) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(RESOLVED_STORAGE_KEY, JSON.stringify(map || {}));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function countActiveComplaints(complaints = []) {
+  const list = Array.isArray(complaints) ? complaints : [];
+  const resolved = getResolvedComplaintsMap();
+  return list.filter((c) => c && !resolved[c.id]).length;
+}
+
 function parseSemverParts(version) {
   const cleaned = String(version || "")
     .trim()
@@ -108,6 +156,9 @@ function makeComplaint(data) {
   const deviceId = data.deviceId ? String(data.deviceId) : "";
   const executiveEmail = data.executiveEmail ? String(data.executiveEmail) : "";
   const appVersion = data.appVersion ? String(data.appVersion) : "";
+  const hasDetectedAt = data.detectedAt !== null && data.detectedAt !== undefined && String(data.detectedAt).trim() !== "";
+  const detectedAt = hasDetectedAt ? String(data.detectedAt) : null;
+  const detectedLabel = data.detectedLabel || (detectedAt ? formatDetectedDateTime(detectedAt) : "Never connected");
   const item = {
     id: data.id,
     severity,
@@ -121,6 +172,8 @@ function makeComplaint(data) {
     why: data.why,
     fix: data.fix,
     evidence: data.evidence || "",
+    detectedAt,
+    detectedLabel,
   };
   item.copyText = buildCopyText(item);
   return item;
@@ -144,8 +197,12 @@ function computeHospitalCallStats(calls, nowMs) {
         connected48h: 0,
         missing48h: 0,
         missingSamples: [],
+        latestMissingTs: null,
+        latestMissingAt: null,
         dupes72h: 0,
         dupeSamples: [],
+        latestDupeTs: null,
+        latestDupeAt: null,
       });
     }
     return stats.get(code);
@@ -153,6 +210,7 @@ function computeHospitalCallStats(calls, nowMs) {
 
   for (const call of Array.isArray(calls) ? calls : []) {
     const code = normalizeHospitalCode(call);
+    const rawTs = call?.started_at || call?.created_at;
     const ts = parseTimestamp(call?.started_at) ?? parseTimestamp(call?.created_at);
     if (ts === null) continue;
     const ageMs = nowMs - ts;
@@ -166,6 +224,10 @@ function computeHospitalCallStats(calls, nowMs) {
       bucket.connected48h += 1;
       if (isMissingRecording(call)) {
         bucket.missing48h += 1;
+        if (bucket.latestMissingTs === null || ts > bucket.latestMissingTs) {
+          bucket.latestMissingTs = ts;
+          bucket.latestMissingAt = rawTs || new Date(ts).toISOString();
+        }
         if (bucket.missingSamples.length < 3 && call?.phone_number) {
           bucket.missingSamples.push(String(call.phone_number).trim());
         }
@@ -174,6 +236,10 @@ function computeHospitalCallStats(calls, nowMs) {
 
     if (ageMs <= DUPLICATE_LOOKBACK_MS && status === "DUPLICATE_CLEARED") {
       bucket.dupes72h += 1;
+      if (bucket.latestDupeTs === null || ts > bucket.latestDupeTs) {
+        bucket.latestDupeTs = ts;
+        bucket.latestDupeAt = rawTs || new Date(ts).toISOString();
+      }
       if (bucket.dupeSamples.length < 3 && call?.phone_number) {
         bucket.dupeSamples.push(String(call.phone_number).trim());
       }
@@ -209,6 +275,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
 
     const hStats = callStats.get(hospitalCode);
     const hospitalMissingRecs = Boolean(hStats && hStats.missing48h >= 2);
+    const hbDetectedAt = hb.last_seen_at || new Date(nowMs).toISOString();
 
     // Offline phone check
     const lastSeenMs = parseTimestamp(hb.last_seen_at);
@@ -226,6 +293,8 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "No heartbeat timestamp received yet. Calls and recordings from this phone will not reach the CRM.",
         fix: "Open TechpGCallSync on this phone → confirm internet is on → tap 'Sync Now' → disable Battery Optimization for TechpGCallSync.",
         evidence: "last_seen_at: missing",
+        detectedAt: null,
+        detectedLabel: "Never connected",
       }));
     } else {
       const ageMs = nowMs - lastSeenMs;
@@ -243,6 +312,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
           why: "Background sync stopped for over 24 hours (phone switched off, no internet, force-stopped, or killed by Android battery saver).",
           fix: "Wake the phone → verify Wi-Fi/mobile data → open TechpGCallSync → tap 'Sync Now' → Settings > Apps > TechpGCallSync > Battery > Unrestricted.",
           evidence: `Last seen ${formatAge(ageMs)} (${hb.last_seen_at})`,
+          detectedAt: hb.last_seen_at,
         }));
       } else if (ageMs > OFFLINE_WARN_MS) {
         complaints.push(makeComplaint({
@@ -258,6 +328,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
           why: "No heartbeat in the last 45 minutes. Calls may sync late if battery optimization or weak network pauses the worker.",
           fix: "Check Wi-Fi/mobile data on the phone, open TechpGCallSync once to resume sync, and keep Battery set to Unrestricted.",
           evidence: `Last seen ${formatAge(ageMs)} (${hb.last_seen_at})`,
+          detectedAt: hb.last_seen_at,
         }));
       }
     }
@@ -277,6 +348,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "TechpGCallSync has no active login session, so new calls and recordings are blocked from uploading.",
         fix: `Open TechpGCallSync → sign in with the ${hospitalCode} executive CRM account${executiveEmail ? ` (${executiveEmail})` : ""} → tap 'Sync Now'.`,
         evidence: "is_logged_in: false",
+        detectedAt: hbDetectedAt,
       }));
     }
 
@@ -295,6 +367,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "Without Call Log access, the app cannot detect incoming/outgoing/missed calls or call durations.",
         fix: "Android Settings > Apps > TechpGCallSync > Permissions > Call logs > Allow. Then reopen the app and tap 'Sync Now'.",
         evidence: "call_log_granted: false",
+        detectedAt: hbDetectedAt,
       }));
     }
 
@@ -312,6 +385,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "Without Audio/Storage access, call recording files cannot be read or uploaded to the CRM.",
         fix: "Android Settings > Apps > TechpGCallSync > Permissions > Music and audio (or Files & media) > Allow. Reopen app and tap 'Sync Now'.",
         evidence: "audio_granted: false",
+        detectedAt: hbDetectedAt,
       }));
     }
 
@@ -329,6 +403,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "Notification listener helps detect live WhatsApp/call events and keeps sync alerts visible.",
         fix: "Android Settings > Apps > Special app access > Device & app notifications (Notification access) > TechpGCallSync > Allow.",
         evidence: "notification_access: false",
+        detectedAt: hbDetectedAt,
       }));
     }
 
@@ -346,6 +421,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "SMS sync is paused for this phone; patient text updates will not appear in Phone Tracker.",
         fix: "Android Settings > Apps > TechpGCallSync > Permissions > SMS > Allow.",
         evidence: "sms_granted: false",
+        detectedAt: hbDetectedAt,
       }));
     }
 
@@ -365,6 +441,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "Older APKs are missing atomic upload deduplication and the automatic 72h recording backfill worker.",
         fix: `Install TechpGCallSync v${TARGET_APK_VERSION} APK over the existing app (do not uninstall to keep login) → open once → tap 'Sync Now'.`,
         evidence: `Installed v${appVersion.replace(/^v/i, "")}; required ≥ v${TARGET_APK_VERSION}${hospitalMissingRecs ? ` • ${hStats.missing48h} missing recs in 48h` : ""}`,
+        detectedAt: hbDetectedAt,
       }));
     }
 
@@ -386,6 +463,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
           why: "Low battery triggers Android Battery Saver, which halts background call and recording uploads.",
           fix: "Plug the phone into a charger now and turn off Battery Saver so sync continues uninterrupted.",
           evidence: `battery_pct: ${pct}%`,
+          detectedAt: hbDetectedAt,
         }));
       }
     }
@@ -410,6 +488,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "Connected calls (≥10s) arrived without recording files — usually OEM call recording is turned off, Audio permission was revoked, or an older APK is installed.",
         fix: `1. Phone Dialer > Settings > Call Recording > verify Auto-record ALL calls is ON.\n2. Settings > Apps > TechpGCallSync > Permissions > Music & audio (Files & media) > Allow.\n3. Confirm TechpGCallSync v${TARGET_APK_VERSION} is installed and tap 'Sync Now' to run 72h backfill.`,
         evidence: `${st.missing48h}/${st.connected48h} connected calls ≥10s missing recording (${pct}%) in last 48h${sampleStr}`,
+        detectedAt: st.latestMissingAt,
       }));
     }
 
@@ -428,6 +507,7 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
         why: "An older APK uploaded the same recording file twice; the database trigger guard automatically cleared the duplicate entry.",
         fix: `Update all ${hospitalCode} phones to TechpGCallSync v${TARGET_APK_VERSION} so atomic WorkManager deduplication prevents repeat uploads.`,
         evidence: `${st.dupes72h} call row${st.dupes72h === 1 ? "" : "s"} marked DUPLICATE_CLEARED in last 72h${sampleStr}`,
+        detectedAt: st.latestDupeAt,
       }));
     }
   }
@@ -467,10 +547,19 @@ export function computeAdminComplaints({ heartbeats = [], calls = [], scope = "A
  */
 export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } = {}) {
   const list = Array.isArray(complaints) ? complaints : [];
-  const normFilter = activeFilter === "critical" || activeFilter === "warn" ? activeFilter : "all";
-  const critCount = list.filter((c) => c.severity === "critical").length;
-  const warnCount = list.filter((c) => c.severity === "warn").length;
-  const visible = normFilter === "all" ? list : list.filter((c) => c.severity === normFilter);
+  const resolvedMap = getResolvedComplaintsMap();
+  const active = list.filter((c) => !resolvedMap[c.id]);
+  const resolved = list.filter((c) => Boolean(resolvedMap[c.id]));
+
+  const validFilters = new Set(["all", "critical", "warn", "resolved"]);
+  const normFilter = validFilters.has(activeFilter) ? activeFilter : "all";
+  const critCount = active.filter((c) => c.severity === "critical").length;
+  const warnCount = active.filter((c) => c.severity === "warn").length;
+
+  let visible = active;
+  if (normFilter === "critical") visible = active.filter((c) => c.severity === "critical");
+  else if (normFilter === "warn") visible = active.filter((c) => c.severity === "warn");
+  else if (normFilter === "resolved") visible = resolved;
 
   const styles = `
 <style id="ac-ui-styles">
@@ -494,8 +583,10 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
   .ac-stat-crit strong { color: #b91c1c; }
   .ac-stat-warn { background: rgba(254,243,199,0.75); border-color: rgba(245,158,11,0.3); color: #92400e; }
   .ac-stat-warn strong { color: #b45309; }
+  .ac-stat-res { background: rgba(220,252,231,0.78); border-color: rgba(34,197,94,0.28); color: #166534; }
+  .ac-stat-res strong { color: #15803d; }
   .ac-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .ac-pills { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: rgba(226,232,240,0.65); }
+  .ac-pills { display: inline-flex; flex-wrap: wrap; padding: 3px; gap: 2px; border-radius: 10px; background: rgba(226,232,240,0.65); }
   .ac-pill {
     border: 0; background: transparent; color: #475569; font-size: 12px; font-weight: 600;
     padding: 5px 10px; border-radius: 8px; cursor: pointer; transition: all .15s ease;
@@ -514,6 +605,10 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
     background: linear-gradient(135deg, #0f172a, #1e293b); color: #ffffff; border-color: transparent;
   }
   .ac-btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, #1e293b, #334155); border-color: transparent; }
+  .ac-btn-resolve {
+    background: rgba(240,253,244,0.95); border-color: rgba(34,197,94,0.45); color: #166534;
+  }
+  .ac-btn-resolve:hover:not(:disabled) { background: #dcfce7; border-color: #16a34a; color: #14532d; }
   .ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
   .ac-card {
     display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px;
@@ -524,6 +619,7 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
     box-shadow: 0 4px 16px rgba(15,23,42,0.05);
   }
   .ac-card.critical { border-left-color: #ef4444; background: linear-gradient(160deg, rgba(255,255,255,0.95), rgba(254,242,242,0.52)); }
+  .ac-card.resolved { border-left-color: #22c55e; background: linear-gradient(160deg, rgba(255,255,255,0.94), rgba(240,253,244,0.62)); }
   .ac-card-head { display: flex; flex-direction: column; gap: 6px; }
   .ac-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .ac-badge {
@@ -532,9 +628,11 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
   }
   .ac-badge-crit { background: #fee2e2; color: #b91c1c; }
   .ac-badge-warn { background: #fef3c7; color: #92400e; }
+  .ac-badge-res { background: #dcfce7; color: #166534; }
   .ac-badge-hosp { color: #ffffff; }
   .ac-meta { font-size: 11.5px; color: #64748b; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .ac-meta strong { color: #1e293b; font-weight: 600; }
+  .ac-detected { font-size: 11.5px; color: #475569; font-weight: 500; }
   .ac-title { font-size: 14px; font-weight: 700; color: #0f172a; line-height: 1.3; margin: 0; }
   .ac-box {
     padding: 8px 10px; border-radius: 10px; font-size: 12.2px; line-height: 1.45;
@@ -559,6 +657,10 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
     font-size: 15px; font-weight: 600;
   }
   .ac-empty-sub { margin-top: 6px; font-size: 12.5px; font-weight: 400; color: #475569; }
+  .ac-subsection-title {
+    font-size: 13px; font-weight: 700; color: #166534; margin: 2px 0 0;
+    display: flex; align-items: center; gap: 6px;
+  }
   @media (max-width: 640px) {
     .ac-grid { grid-template-columns: 1fr; }
     .ac-summary { padding: 10px; }
@@ -568,27 +670,68 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
   const summaryBar = `
 <div class="ac-summary">
   <div class="ac-stats">
-    <span class="ac-stat">Total <strong>${list.length}</strong></span>
+    <span class="ac-stat">Active <strong>${active.length}</strong></span>
     <span class="ac-stat ac-stat-crit">Critical <strong>${critCount}</strong></span>
     <span class="ac-stat ac-stat-warn">Warnings <strong>${warnCount}</strong></span>
+    <span class="ac-stat ac-stat-res">Resolved <strong>${resolved.length}</strong></span>
   </div>
   <div class="ac-controls">
     <div class="ac-pills" role="tablist" aria-label="Filter complaints">
-      <button type="button" class="ac-pill${normFilter === "all" ? " active" : ""}" data-ac-filter="all">All</button>
-      <button type="button" class="ac-pill${normFilter === "critical" ? " active" : ""}" data-ac-filter="critical">Critical</button>
-      <button type="button" class="ac-pill${normFilter === "warn" ? " active" : ""}" data-ac-filter="warn">Warnings</button>
+      <button type="button" class="ac-pill${normFilter === "all" ? " active" : ""}" data-ac-filter="all">All Active (${active.length})</button>
+      <button type="button" class="ac-pill${normFilter === "critical" ? " active" : ""}" data-ac-filter="critical">Critical (${critCount})</button>
+      <button type="button" class="ac-pill${normFilter === "warn" ? " active" : ""}" data-ac-filter="warn">Warnings (${warnCount})</button>
+      <button type="button" class="ac-pill${normFilter === "resolved" ? " active" : ""}" data-ac-filter="resolved">✅ Resolved (${resolved.length})</button>
     </div>
-    <button type="button" id="acCopyAllBtn" class="ac-btn ac-btn-primary"${list.length === 0 ? " disabled" : ""}>📋 Copy All</button>
+    <button type="button" id="acCopyAllBtn" class="ac-btn ac-btn-primary"${active.length === 0 ? " disabled" : ""}>📋 Copy All</button>
   </div>
 </div>`;
 
-  if (list.length === 0) {
-    return `${styles}<div class="ac-wrap">${summaryBar}<div class="ac-empty">✅ All phones &amp; recordings are healthy<div class="ac-empty-sub">No offline devices, permission gaps, outdated APKs, or missing recordings detected.</div></div></div>`;
+  if (normFilter === "resolved") {
+    if (resolved.length === 0) {
+      return `${styles}<div class="ac-wrap">${summaryBar}<div class="ac-empty">No resolved complaints yet<div class="ac-empty-sub">Mark an active complaint with <strong>✓ Resolve</strong> once it has been fixed.</div></div></div>`;
+    }
+    const resolvedCards = resolved.map((c) => {
+      const hospMeta = HOSPITAL_META[c.hospitalCode] || { color: "#475569" };
+      const resolvedAt = resolvedMap[c.id];
+      const resolvedLabel = formatDetectedDateTime(resolvedAt);
+      const metaBits = [`<strong>${escapeHtml(c.deskLabel)}</strong>`];
+      if (c.deviceId) metaBits.push(`<span>${escapeHtml(shortDeviceId(c.deviceId))}</span>`);
+      if (c.appVersion) metaBits.push(`<span>v${escapeHtml(String(c.appVersion).replace(/^v/i, ""))}</span>`);
+
+      return `
+<article class="ac-card resolved">
+  <div class="ac-card-head">
+    <div class="ac-badges">
+      <span class="ac-badge ac-badge-res">✅ Resolved</span>
+      <span class="ac-badge ac-badge-hosp" style="background:${escapeHtml(hospMeta.color)}">${escapeHtml(c.hospitalCode)}</span>
+    </div>
+    <div class="ac-meta">${metaBits.join(" • ")}</div>
+    <div class="ac-detected">🕒 Detected: ${escapeHtml(c.detectedLabel || "Never connected")}</div>
+    <div class="ac-detected">✅ Resolved: ${escapeHtml(resolvedLabel)}</div>
+    <h4 class="ac-title">${escapeHtml(c.title)}</h4>
+  </div>
+  <div class="ac-box ac-box-why"><span class="ac-box-label">Why</span>${escapeHtml(c.why)}</div>
+  <div class="ac-box ac-box-fix"><span class="ac-box-label">What To Do</span>${escapeHtml(c.fix)}</div>
+  ${c.evidence ? `<div class="ac-evidence">${escapeHtml(c.evidence)}</div>` : ""}
+  <div class="ac-actions">
+    <button type="button" class="ac-btn" data-ac-reopen="${escapeHtml(c.id)}">↩ Reopen</button>
+    <button type="button" class="ac-btn" data-ac-hosp="${escapeHtml(c.hospitalCode)}">📞 View Calls</button>
+  </div>
+</article>`;
+    }).join("");
+    return `${styles}<div class="ac-wrap">${summaryBar}<div class="ac-subsection-title">✅ Resolved Complaints (${resolved.length})</div><div class="ac-grid">${resolvedCards}</div></div>`;
+  }
+
+  if (active.length === 0) {
+    const sub = resolved.length > 0
+      ? `All detected issues are marked resolved (${resolved.length}). Switch to <strong>Resolved</strong> to review or reopen.`
+      : "No offline devices, permission gaps, outdated APKs, or missing recordings detected.";
+    return `${styles}<div class="ac-wrap">${summaryBar}<div class="ac-empty">✅ All phones &amp; recordings are healthy<div class="ac-empty-sub">${sub}</div></div></div>`;
   }
 
   if (visible.length === 0) {
     const label = normFilter === "critical" ? "critical complaints" : "warnings";
-    return `${styles}<div class="ac-wrap">${summaryBar}<div class="ac-empty">✅ No ${label} right now<div class="ac-empty-sub">Switch to <strong>All</strong> to view remaining items.</div></div></div>`;
+    return `${styles}<div class="ac-wrap">${summaryBar}<div class="ac-empty">✅ No ${label} right now<div class="ac-empty-sub">Switch to <strong>All Active</strong> to view remaining items.</div></div></div>`;
   }
 
   const cardsHtml = visible.map((c) => {
@@ -606,12 +749,14 @@ export function renderComplaintsPanel({ complaints = [], activeFilter = "all" } 
       <span class="ac-badge ac-badge-hosp" style="background:${escapeHtml(hospMeta.color)}">${escapeHtml(c.hospitalCode)}</span>
     </div>
     <div class="ac-meta">${metaBits.join(" • ")}</div>
+    <div class="ac-detected">🕒 Detected: ${escapeHtml(c.detectedLabel || "Never connected")}</div>
     <h4 class="ac-title">${escapeHtml(c.title)}</h4>
   </div>
   <div class="ac-box ac-box-why"><span class="ac-box-label">Why</span>${escapeHtml(c.why)}</div>
   <div class="ac-box ac-box-fix"><span class="ac-box-label">What To Do</span>${escapeHtml(c.fix)}</div>
   ${c.evidence ? `<div class="ac-evidence">${escapeHtml(c.evidence)}</div>` : ""}
   <div class="ac-actions">
+    <button type="button" class="ac-btn ac-btn-resolve" data-ac-resolve="${escapeHtml(c.id)}">✓ Resolve</button>
     <button type="button" class="ac-btn ac-btn-primary" data-ac-copy="${escapeHtml(c.id)}">📋 Copy Fix Steps</button>
     <button type="button" class="ac-btn" data-ac-hosp="${escapeHtml(c.hospitalCode)}">📞 View Calls</button>
   </div>
@@ -650,17 +795,49 @@ async function copyTextToClipboard(text) {
 /**
  * Bind interactive events inside the rendered Complaints panel.
  */
-export function bindComplaintsEvents(bodyEl, { complaints = [], onFilterChange, onOpenCalls, onToast } = {}) {
+export function bindComplaintsEvents(bodyEl, { complaints = [], onFilterChange, onOpenCalls, onToast, onResolutionChange } = {}) {
   if (!bodyEl) return;
   const list = Array.isArray(complaints) ? complaints : [];
   const toast = (msg, type = "success") => {
     if (typeof onToast === "function") onToast(msg, type);
+  };
+  const notifyResolution = () => {
+    if (typeof onResolutionChange === "function") {
+      onResolutionChange();
+    } else if (typeof onFilterChange === "function") {
+      const currentFilter = bodyEl.querySelector(".ac-pill.active")?.getAttribute("data-ac-filter") || "all";
+      onFilterChange(currentFilter);
+    }
   };
 
   bodyEl.querySelectorAll("[data-ac-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const val = btn.getAttribute("data-ac-filter") || "all";
       if (typeof onFilterChange === "function") onFilterChange(val);
+    });
+  });
+
+  bodyEl.querySelectorAll("[data-ac-resolve]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-ac-resolve");
+      if (!id) return;
+      const map = getResolvedComplaintsMap();
+      map[id] = new Date().toISOString();
+      saveResolvedComplaintsMap(map);
+      toast("Complaint marked resolved");
+      notifyResolution();
+    });
+  });
+
+  bodyEl.querySelectorAll("[data-ac-reopen]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-ac-reopen");
+      if (!id) return;
+      const map = getResolvedComplaintsMap();
+      delete map[id];
+      saveResolvedComplaintsMap(map);
+      toast("Complaint reopened");
+      notifyResolution();
     });
   });
 
@@ -677,11 +854,13 @@ export function bindComplaintsEvents(bodyEl, { complaints = [], onFilterChange, 
   const copyAllBtn = bodyEl.querySelector("#acCopyAllBtn");
   if (copyAllBtn) {
     copyAllBtn.addEventListener("click", async () => {
-      if (list.length === 0) return;
-      const header = `*Santasa CRM — Action Required (${list.length} item${list.length === 1 ? "" : "s"})*`;
-      const payload = [header, ...list.map((c, idx) => `${idx + 1}. ${c.copyText}`)].join("\n\n---\n\n");
+      const resolvedMap = getResolvedComplaintsMap();
+      const activeList = list.filter((c) => !resolvedMap[c.id]);
+      if (activeList.length === 0) return;
+      const header = `*Santasa CRM — Action Required (${activeList.length} item${activeList.length === 1 ? "" : "s"})*`;
+      const payload = [header, ...activeList.map((c, idx) => `${idx + 1}. ${c.copyText}`)].join("\n\n---\n\n");
       const ok = await copyTextToClipboard(payload);
-      toast(ok ? `Copied ${list.length} complaint${list.length === 1 ? "" : "s"} for WhatsApp` : "Could not copy to clipboard", ok ? "success" : "error");
+      toast(ok ? `Copied ${activeList.length} complaint${activeList.length === 1 ? "" : "s"} for WhatsApp` : "Could not copy to clipboard", ok ? "success" : "error");
     });
   }
 
