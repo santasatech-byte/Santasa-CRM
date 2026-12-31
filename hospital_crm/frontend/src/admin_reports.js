@@ -1143,7 +1143,7 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
   if (!rows.length) {
     return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No ${recordingsOnly ? "call recordings" : "calls"} match the current filter.</p></div>`;
   }
-  const displayed = rows.slice(0, 150);
+  const displayed = rows.slice(0, 100);
   const recRows = displayed.filter((c) => Boolean(c.recording_url));
   const trs = displayed
     .map((c, idx) => {
@@ -1188,6 +1188,10 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
       </div>`
     : "";
 
+  const footerHtml = rows.length > displayed.length
+    ? `<div style="padding:10px 12px;text-align:center;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">Showing latest ${displayed.length} of ${rows.length} ${recordingsOnly ? "recordings" : "calls"} — use Search or Mobile filter to narrow</div>`
+    : "";
+
   return `
     <div class="content-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:0.75rem;">
@@ -1200,6 +1204,7 @@ function renderUnifiedCallsPanel(recordingsOnly = false) {
           <tbody>${trs}</tbody>
         </table>
       </div>
+      ${footerHtml}
     </div>`;
 }
 
@@ -1224,8 +1229,8 @@ function renderUnifiedLeadsPanel() {
     const p10 = normalizePhone10(c.phone_number);
     if (p10 && !callsByLeadOrPhone.has(`p:${p10}`)) callsByLeadOrPhone.set(`p:${p10}`, c.recording_url);
   }
-  const trs = rows
-    .slice(0, 150)
+  const displayed = rows.slice(0, 100);
+  const trs = displayed
     .map((l) => {
       const meta = getHospitalMeta(l);
       const phone = l.primary_phone || l.normalized_phone || "";
@@ -1253,6 +1258,10 @@ function renderUnifiedLeadsPanel() {
     })
     .join("");
 
+  const footerHtml = rows.length > displayed.length
+    ? `<div style="padding:10px 12px;text-align:center;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">Showing latest ${displayed.length} of ${rows.length} leads — use Search or Mobile filter to narrow</div>`
+    : "";
+
   return `
     <div class="content-card">
       <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Leads (${rows.length})</h2></div>
@@ -1262,6 +1271,7 @@ function renderUnifiedLeadsPanel() {
           <tbody>${trs}</tbody>
         </table>
       </div>
+      ${footerHtml}
     </div>`;
 }
 
@@ -1270,8 +1280,8 @@ function renderUnifiedFollowupsPanel() {
   if (!rows.length) {
     return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No followups found.</p></div>`;
   }
-  const trs = rows
-    .slice(0, 150)
+  const displayed = rows.slice(0, 100);
+  const trs = displayed
     .map((f) => {
       const meta = getHospitalMeta(f);
       const phone = f.leads?.primary_phone || f.phone || "";
@@ -1294,6 +1304,10 @@ function renderUnifiedFollowupsPanel() {
     })
     .join("");
 
+  const footerHtml = rows.length > displayed.length
+    ? `<div style="padding:10px 12px;text-align:center;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">Showing latest ${displayed.length} of ${rows.length} followups — use Search or Mobile filter to narrow</div>`
+    : "";
+
   return `
     <div class="content-card">
       <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Followups (${rows.length})</h2></div>
@@ -1303,6 +1317,7 @@ function renderUnifiedFollowupsPanel() {
           <tbody>${trs}</tbody>
         </table>
       </div>
+      ${footerHtml}
     </div>`;
 }
 
@@ -1311,8 +1326,8 @@ function renderUnifiedRemindersPanel() {
   if (!rows.length) {
     return `<div class="content-card"><p style="text-align:center;color:#64748b;padding:1.5rem;">No reminders found across selected hospitals.</p></div>`;
   }
-  const trs = rows
-    .slice(0, 150)
+  const displayed = rows.slice(0, 100);
+  const trs = displayed
     .map((r) => {
       const meta = getHospitalMeta(r);
       const badgeCls = r.status === "completed" ? "converted" : r.reminder_type === "missed_call" ? "invalid" : "in-progress";
@@ -1335,6 +1350,10 @@ function renderUnifiedRemindersPanel() {
     })
     .join("");
 
+  const footerHtml = rows.length > displayed.length
+    ? `<div style="padding:10px 12px;text-align:center;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">Showing latest ${displayed.length} of ${rows.length} reminders — use Search or Mobile filter to narrow</div>`
+    : "";
+
   return `
     <div class="content-card">
       <div class="section-heading-teal"><span class="teal-bar"></span><h2>All Network Reminders (${rows.length})</h2></div>
@@ -1344,6 +1363,7 @@ function renderUnifiedRemindersPanel() {
           <tbody>${trs}</tbody>
         </table>
       </div>
+      ${footerHtml}
     </div>`;
 }
 
@@ -2007,15 +2027,23 @@ let _realtimeChannel = null;
 let _realtimeTimer = null;
 let _realtimePollTimer = null;
 let _pendingRealtimeRefresh = false;
+let _searchDebounceTimer = null;
 
 function isAdminAudioPlaying() {
   return Array.from(document.querySelectorAll("audio")).some((a) => !a.paused && !a.ended);
 }
 
+function isUserInteractingInAdmin(root) {
+  const ae = document.activeElement;
+  if (!ae || !root || !root.contains(ae)) return false;
+  const tag = (ae.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ae.isContentEditable;
+}
+
 function ensureAdminRealtime(root) {
   const flushOrDeferRefresh = () => {
     if (!document.body.contains(root)) return;
-    if (isAdminAudioPlaying()) {
+    if (isAdminAudioPlaying() || isUserInteractingInAdmin(root)) {
       _pendingRealtimeRefresh = true;
       return;
     }
@@ -2030,13 +2058,14 @@ function ensureAdminRealtime(root) {
 
   if (!root.dataset.audioRefreshBound) {
     root.dataset.audioRefreshBound = "1";
-    const onAudioStop = () => {
-      if (_pendingRealtimeRefresh && !isAdminAudioPlaying()) {
+    const onIdleRefreshCheck = () => {
+      if (_pendingRealtimeRefresh && !isAdminAudioPlaying() && !isUserInteractingInAdmin(root)) {
         triggerRefresh();
       }
     };
-    root.addEventListener("pause", onAudioStop, true);
-    root.addEventListener("ended", onAudioStop, true);
+    root.addEventListener("pause", onIdleRefreshCheck, true);
+    root.addEventListener("ended", onIdleRefreshCheck, true);
+    root.addEventListener("focusout", onIdleRefreshCheck, true);
   }
 
   if (!_realtimePollTimer) {
@@ -2932,6 +2961,10 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   });
 
   root.querySelector("#sarUnifiedScope")?.addEventListener("change", (e) => {
+    if (_searchDebounceTimer) {
+      clearTimeout(_searchDebounceTimer);
+      _searchDebounceTimer = null;
+    }
     _state.unifiedScope = e.target.value || "ALL";
     _state.unifiedDevice = "ALL";
     _state.reportScope = _state.unifiedScope;
@@ -2939,16 +2972,44 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   });
 
   root.querySelector("#sarUnifiedDevice")?.addEventListener("change", (e) => {
+    if (_searchDebounceTimer) {
+      clearTimeout(_searchDebounceTimer);
+      _searchDebounceTimer = null;
+    }
     _state.unifiedDevice = e.target.value || "ALL";
     renderUnifiedAdminCenter(root);
   });
 
   root.querySelector("#sarUnifiedSearch")?.addEventListener("input", (e) => {
-    _state.unifiedSearch = e.target.value || "";
-    renderUnifiedBody();
+    const inputEl = e.target;
+    const selStart = inputEl.selectionStart;
+    const selEnd = inputEl.selectionEnd;
+    _state.unifiedSearch = inputEl.value || "";
+    if (_searchDebounceTimer) clearTimeout(_searchDebounceTimer);
+    _searchDebounceTimer = setTimeout(() => {
+      _searchDebounceTimer = null;
+      if (!document.body.contains(root)) return;
+      const wasFocused = document.activeElement === inputEl;
+      renderUnifiedBody();
+      if (wasFocused) {
+        const nextInput = root.querySelector("#sarUnifiedSearch");
+        if (nextInput) {
+          nextInput.focus({ preventScroll: true });
+          if (typeof selStart === "number" && typeof selEnd === "number") {
+            try {
+              nextInput.setSelectionRange(selStart, selEnd);
+            } catch (_) {}
+          }
+        }
+      }
+    }, 220);
   });
 
   root.querySelector("#sarUnifiedRefresh")?.addEventListener("click", () => {
+    if (_searchDebounceTimer) {
+      clearTimeout(_searchDebounceTimer);
+      _searchDebounceTimer = null;
+    }
     renderUnifiedAdminCenter(root, { force: true });
   });
 

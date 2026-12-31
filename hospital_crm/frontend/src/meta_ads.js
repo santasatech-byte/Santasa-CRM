@@ -451,6 +451,101 @@ function getCallDirectionCounts(callList = []) {
   return { total: callList.length, incoming, outgoing };
 }
 
+function extractIntakeLines(notes) {
+  return String(notes || "")
+    .split(/\r?\n/)
+    .map((ln) => ln.trim())
+    .filter((ln) => /^\[Intake\]/i.test(ln))
+    .map((ln) => ln.replace(/^\[Intake\]\s*/i, "").trim())
+    .filter(Boolean);
+}
+
+function getCallDirectionShort(c) {
+  const d = String(c?.call_type || c?.direction || c?.type || "").toLowerCase();
+  if (d.includes("in") || d.includes("miss") || d.includes("rej")) return "In";
+  if (d.includes("out")) return "Out";
+  return "Call";
+}
+
+function getCallAttemptTimeline(callList = []) {
+  const sorted = (callList || [])
+    .filter((c) => c && (c.started_at || c.created_at || c.updated_at))
+    .slice()
+    .sort((a, b) => {
+      const ta = new Date(a?.started_at || a?.created_at || a?.updated_at || 0).getTime();
+      const tb = new Date(b?.started_at || b?.created_at || b?.updated_at || 0).getTime();
+      return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
+    });
+  if (sorted.length === 0) {
+    return { count: 0, attempts: [], latest: null };
+  }
+  const fmtEntry = (label, c) => {
+    const raw = c?.started_at || c?.created_at || c?.updated_at;
+    const when = formatShortDateTime(raw);
+    const dir = getCallDirectionShort(c);
+    const dur = formatCallDuration(c?.duration);
+    return { label, when, dir, dur, text: `${label}: ${when} (${dir}, ${dur})` };
+  };
+  const ordinals = ["1st Contact", "2nd Contact", "3rd Contact"];
+  const attempts = sorted.slice(0, 3).map((c, idx) => fmtEntry(ordinals[idx], c));
+  const latest = sorted.length > 3 ? fmtEntry("Latest", sorted[sorted.length - 1]) : null;
+  return { count: sorted.length, attempts, latest };
+}
+
+function renderContactTimelineHtml(callList, compact = false) {
+  const tl = getCallAttemptTimeline(callList);
+  if (tl.count === 0) {
+    return `<div class="ma2-timeline${compact ? " ma2-tl-compact" : ""}"><span class="ma2-tl-empty">🕒 Not contacted yet</span></div>`;
+  }
+  const items = tl.latest ? [...tl.attempts, tl.latest] : tl.attempts;
+  return `
+    <div class="ma2-timeline${compact ? " ma2-tl-compact" : ""}">
+      ${items.map((a) => `
+        <span class="ma2-tl-chip${a.label === "Latest" ? " ma2-tl-latest" : ""}">
+          <strong>${esc(a.label)}:</strong> ${esc(a.when)} (${esc(a.dir)}, ${esc(a.dur)})
+        </span>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderWorkbookDetailsHtml(lead, compact = false) {
+  const clip = (val, max = 120) => {
+    const s = String(val || "").trim();
+    if (!s) return "—";
+    if (!compact || s.length <= max) return s;
+    return `${s.slice(0, max)}…`;
+  };
+  const intakeText = extractIntakeLines(lead?.notes).join(" | ");
+  const telecallerRaw = lead?.telecalling_name || lead?.assigned_to_email || "";
+  const telecaller = telecallerRaw ? normalizeTelecallerName(telecallerRaw) : "—";
+  const fields = [
+    { k: "Lead ID", v: lead?.external_lead_id || "—" },
+    { k: "Lead Generated", v: lead?.created_at ? formatShortDateTime(lead.created_at) : "—" },
+    { k: "Location / City", v: lead?.city || "—" },
+    { k: "Age", v: lead?.age ? `${lead.age} yrs` : "—" },
+    { k: "Years Married", v: lead?.years_of_marriage || "—" },
+    { k: "Treatment Interested", v: lead?.treatment || "—" },
+    { k: "Telecaller", v: telecaller },
+    { k: "Conversion Status", v: lead?.conversion_status || "—" },
+    { k: "Consultation Date", v: lead?.consultation_date ? formatShortDate(lead.consultation_date) : "—" },
+    { k: "Follow-up Date", v: lead?.next_followup_at ? formatShortDate(lead.next_followup_at) : "—" },
+    { k: "Next Action", v: clip(lead?.next_action, 90), raw: lead?.next_action || "", wide: !compact },
+    { k: "Patient Response", v: clip(lead?.patient_response, 140), raw: lead?.patient_response || "", wide: true },
+    { k: "Clinical Intake", v: clip(intakeText, 160), raw: intakeText, wide: true },
+  ];
+  return `
+    <div class="ma2-wb-grid${compact ? " ma2-wb-compact" : ""}">
+      ${fields.map((f) => `
+        <div class="ma2-wb-item${f.wide ? " ma2-wb-wide" : ""}">
+          <span class="ma2-wb-k">${esc(f.k)}</span>
+          <span class="ma2-wb-v"${f.raw && f.raw !== f.v ? ` title="${esc(f.raw)}"` : ""}>${esc(f.v)}</span>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
 function getCallHistorySummary(callList = []) {
   const dir = getCallDirectionCounts(callList);
   const sorted = (callList || [])
@@ -754,6 +849,17 @@ function ensureStyles() {
     .ma2-ext-btn{border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:700;cursor:pointer;line-height:1.2}
     .ma2-ext-btn:hover{background:#dbeafe}
     .ma2-call-hist{font-size:11px;color:#475569;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .ma2-timeline{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+    .ma2-tl-compact{margin-top:2px}
+    .ma2-tl-chip{font-size:10.5px;background:#f8fafc;border:1px solid #e2e8f0;color:#334155;border-radius:6px;padding:2px 7px;line-height:1.35}
+    .ma2-tl-latest{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}
+    .ma2-tl-empty{font-size:11px;color:#94a3b8;font-style:italic;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;padding:2px 8px}
+    .ma2-wb-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px}
+    .ma2-wb-compact{grid-template-columns:repeat(5,minmax(0,1fr));gap:5px 8px;padding:7px 9px}
+    .ma2-wb-item{display:flex;flex-direction:column;gap:1px;min-width:0}
+    .ma2-wb-wide{grid-column:1 / -1}
+    .ma2-wb-k{font-size:9.5px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.03em;line-height:1.2}
+    .ma2-wb-v{font-size:11.5px;color:#0f172a;font-weight:500;line-height:1.35;word-break:break-word}
     .ma2-input-req{border-color:#dc2626!important;box-shadow:0 0 0 3px rgba(220,38,38,.18)!important;background:#fef2f2!important}
     .ma2-ni-banner{background:linear-gradient(90deg,#fff7ed 0%,#f0fdf4 100%);border:1px solid #fed7aa;border-radius:10px;padding:10px 12px;font-size:12px;color:#334155;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
     .ma2-ni-links{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -802,7 +908,8 @@ function ensureStyles() {
     .hidden{display:none!important}
     @media (max-width:860px){
       .ma2-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
-      .ma2-grid-2,.ma2-insights,.ma2-form-grid{grid-template-columns:1fr}
+      .ma2-grid-2,.ma2-insights,.ma2-form-grid,.ma2-wb-grid{grid-template-columns:1fr}
+      .ma2-wb-compact{grid-template-columns:repeat(2,minmax(0,1fr))}
       .ma2-qr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
     }
   `;
@@ -871,6 +978,14 @@ function renderDrawerModal(lead, callList) {
               </div>`
             : ""
           }
+          <div>
+            <div class="ma2-sec-title" style="margin-bottom:4px">Call Attempt Timeline</div>
+            ${renderContactTimelineHtml(callList, false)}
+          </div>
+          <div>
+            <div class="ma2-sec-title" style="margin-bottom:4px">Complete Workbook Details</div>
+            ${renderWorkbookDetailsHtml(lead, false)}
+          </div>
           <div class="ma2-card" style="padding:10px;background:#f8fafc">
             <div class="ma2-row ma2-between" style="margin-bottom:8px">
               <div class="ma2-sec-title" style="margin:0">Quick Contact & Scenario WhatsApp</div>
@@ -1241,9 +1356,13 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
     ? allBranchMetaLeads
     : allBranchMetaLeads.filter((l) => getMonthKey(l.created_at) === _metaState.monthFilter);
 
-  const citiesAvailable = Array.from(
-    new Set(monthScoped.map((l) => String(l.city || "").trim()).filter(Boolean))
-  ).sort((a, b) => a.localeCompare(b));
+  const cityCountMap = new Map();
+  monthScoped.forEach((l) => {
+    const c = String(l.city || "").trim();
+    if (!c) return;
+    cityCountMap.set(c, (cityCountMap.get(c) || 0) + 1);
+  });
+  const cityEntries = Array.from(cityCountMap.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 
   const cityScoped = _metaState.cityFilter === "ALL"
     ? monthScoped
@@ -1382,9 +1501,9 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
           <option value="ALL">All Months</option>
           ${monthsAvailable.map((m) => `<option value="${esc(m)}" ${_metaState.monthFilter === m ? "selected" : ""}>${esc(formatMonthLabel(m))}</option>`).join("")}
         </select>
-        <select id="maCityFilter" class="ma2-select">
-          <option value="ALL">All Cities</option>
-          ${citiesAvailable.map((c) => `<option value="${esc(c)}" ${_metaState.cityFilter === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+        <select id="maCityFilter" class="ma2-select" aria-label="Filter by location">
+          <option value="ALL">📍 All Locations (${monthScoped.length})</option>
+          ${cityEntries.map(([c, cnt]) => `<option value="${esc(c)}" ${_metaState.cityFilter === c ? "selected" : ""}>${esc(c)} (${cnt})</option>`).join("")}
         </select>
         ${lockedBranch
           ? `<button type="button" class="ma2-btn ma2-btn-sm" id="maToggleImportBtn">📥 Import</button>`
@@ -1410,9 +1529,6 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
               const callHist = getCallHistorySummary(lc);
               const recs = getPlayableRecordings(lc);
               const b = classifyLeadBucket(l);
-              const ageMar = [l.age ? `${l.age}y` : "", l.years_of_marriage ? `Married ${l.years_of_marriage}` : ""].filter(Boolean).join(" • ");
-              const remText = String(l.patient_response || l.next_action || "").trim();
-              const shortRem = remText.length > 140 ? `${remText.slice(0, 140)}…` : remText;
               const waSec = resolveWaSectionForLead(l, _metaState.tab);
               const waMeta = getWaSendMeta(l);
               const isFupCard = isFollowupSectionLead(l);
@@ -1433,20 +1549,10 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
                       </div>
                       <div class="ma2-meta" style="margin-top:3px">
                         <span><strong>${esc(p10 || "—")}</strong></span>
-                        ${l.city ? `<span>📍 ${esc(l.city)}</span>` : ""}
-                        ${ageMar ? `<span>👤 ${esc(ageMar)}</span>` : ""}
-                        ${l.treatment ? `<span>🩺 ${esc(l.treatment)}</span>` : ""}
-                        ${l.next_followup_at ? `<span>🔁 F/U: ${esc(formatShortDate(l.next_followup_at))}</span>` : ""}
-                        <span>🗓 ${esc(formatShortDate(l.created_at))}</span>
+                        ${callHist.recentDates.length > 0 ? `<span>📅 Calls on: <strong>${esc(callHist.recentDatesText)}</strong></span>` : ""}
+                        ${showBusyCb && busyCbText ? `<span>⏰ Callback: <strong>${esc(busyCbText)}</strong></span>` : ""}
+                        ${showBusyCb && !busyCbText && callHist.lastCallIso ? `<span>🕒 Last call: ${esc(formatShortDate(callHist.lastCallIso))}</span>` : ""}
                       </div>
-                      ${(callHist.recentDates.length > 0 || showBusyCb)
-                        ? `<div class="ma2-call-hist" style="margin-top:3px">
-                            ${callHist.recentDates.length > 0 ? `<span>📅 Calls on: <strong>${esc(callHist.recentDatesText)}</strong></span>` : ""}
-                            ${showBusyCb && busyCbText ? `<span>⏰ Callback: <strong>${esc(busyCbText)}</strong></span>` : ""}
-                            ${showBusyCb && !busyCbText && callHist.lastCallIso ? `<span>🕒 Last call: ${esc(formatShortDate(callHist.lastCallIso))}</span>` : ""}
-                          </div>`
-                        : ""
-                      }
                     </div>
                     <div class="ma2-row">
                       ${p10 ? `<a href="tel:+91${esc(p10)}" class="ma2-btn ma2-btn-sm ma2-btn-primary">📞 Call</a>` : ""}
@@ -1455,6 +1561,8 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
                       <button type="button" class="ma2-btn ma2-btn-sm ma2-open-drawer" data-id="${esc(l.id)}">Open Lead →</button>
                     </div>
                   </div>
+                  ${renderContactTimelineHtml(lc, true)}
+                  ${renderWorkbookDetailsHtml(l, true)}
                   ${isFupCard
                     ? `<div class="ma2-ext-grp">
                         <span style="font-size:10.5px;color:#64748b;font-weight:600">Need more time:</span>
@@ -1462,7 +1570,6 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
                       </div>`
                     : ""
                   }
-                  ${shortRem ? `<div class="ma2-rem">${esc(shortRem)}</div>` : ""}
                   ${recs.length > 0
                     ? `<div class="ma2-audio-row">
                         <span>🎙 ${recs.length} rec${recs.length > 1 ? "s" : ""}:</span>
@@ -1507,6 +1614,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
   bodyEl.querySelectorAll(".ma2-branch-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       _metaState.branchFilter = btn.getAttribute("data-branch") || "ALL";
+      _metaState.cityFilter = "ALL";
       _metaState.page = 1;
       if (onRefresh) onRefresh(false);
     });
