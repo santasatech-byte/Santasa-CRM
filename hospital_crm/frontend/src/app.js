@@ -512,6 +512,11 @@ function switchTab(targetTab) {
 
   document.querySelectorAll(".hummatic-nav-link").forEach(l => l.classList.remove("active"));
 
+  const persistentBanner = document.getElementById("persistentMissedCallBanner");
+  if (persistentBanner && norm !== "crmLeads" && norm !== "admin") {
+    persistentBanner.style.display = "";
+  }
+
   if (norm === "dashboard") {
     if (views.dashboard) views.dashboard.classList.remove("hidden");
     const link = document.getElementById("navHome");
@@ -557,6 +562,8 @@ function switchTab(targetTab) {
     if (views.crmLeads) views.crmLeads.classList.remove("hidden");
     const link = document.getElementById("navCrmLeads");
     if (link) link.classList.add("active");
+    const banner = document.getElementById("persistentMissedCallBanner");
+    if (banner) banner.style.display = "none";
     loadCrmLeadsView();
   } else if (norm === "admin") {
     const isAdmin = currentUser && (currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN");
@@ -580,6 +587,8 @@ function switchTab(targetTab) {
 let _crmLeadsCache = { leads: [], calls: [] };
 
 async function loadCrmLeadsView(force = true) {
+  const banner = document.getElementById("persistentMissedCallBanner");
+  if (banner) banner.style.display = "none";
   const container = document.getElementById("crmLeadsContainer");
   if (!container) return;
   const hospCode = currentHospital;

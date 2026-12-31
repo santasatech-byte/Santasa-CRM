@@ -3797,6 +3797,7 @@ body.santasa-exec-mode :is(a, button, input, select, textarea):focus-visible {
   }
 
   body.santasa-exec-mode .hummatic-nav-menu {
+    display: flex;
     order: 3;
     width: 100%;
     overflow-x: auto;
@@ -3804,6 +3805,10 @@ body.santasa-exec-mode :is(a, button, input, select, textarea):focus-visible {
     scrollbar-width: none;
     padding-bottom: 2px;
     gap: 0.35rem;
+  }
+
+  body.santasa-exec-mode #navCrmLeads {
+    order: -1;
   }
 
   body.santasa-exec-mode .hummatic-nav-menu::-webkit-scrollbar {
@@ -3864,5 +3869,27 @@ body.santasa-exec-mode :is(a, button, input, select, textarea):focus-visible {
 
   body.santasa-exec-mode .sar-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Subtle fade-up entrance animation for Meta Ads CRM lead cards */
+@keyframes maCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+body.santasa-exec-mode .ma2-card {
+  animation: maCardIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.santasa-exec-mode .ma2-card {
+    animation: none;
   }
 }

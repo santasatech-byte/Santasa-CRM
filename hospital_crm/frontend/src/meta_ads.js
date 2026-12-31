@@ -19,8 +19,11 @@ const _metaState = {
   tabInitKey: null,
   monthFilter: "ALL", // ALL | YYYY-MM
   cityFilter: "ALL",
+  telecallerFilter: "ALL",
+  recordedOnly: false,
+  sort: "followup_soon", // followup_soon | newest | oldest | name_asc | most_calls
   search: "",
-  page: 1,
+  visibleLimit: PAGE_SIZE,
   showImporter: false,
   showReports: true,
   drawerLeadId: null,
@@ -162,6 +165,23 @@ function localDateKey(iso) {
 
 function todayKey() {
   return localDateKey(new Date().toISOString());
+}
+
+function tomorrowKey() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return localDateKey(d.toISOString());
+}
+
+function getFollowupDueBadge(iso) {
+  const fKey = localDateKey(iso);
+  if (!fKey) return null;
+  const tKey = todayKey();
+  const tmKey = tomorrowKey();
+  if (fKey === tmKey) return { label: "Tomorrow", cls: "ma2-due-tomorrow" };
+  if (fKey === tKey) return { label: "Due Today", cls: "ma2-due-today" };
+  if (fKey < tKey) return { label: "Overdue", cls: "ma2-due-overdue" };
+  return null;
 }
 
 function isTodayLead(l) {
@@ -868,7 +888,17 @@ function ensureStyles() {
     .ma2-rem{font-size:11.5px;color:#334155;background:#f8fafc;border-left:3px solid #cbd5e1;padding:4px 8px;border-radius:4px}
     .ma2-audio-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11px;color:#475569}
     .ma2-audio-row audio{height:28px;max-width:260px}
-    .ma2-pager{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;padding:4px 2px}
+    .ma2-pager{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#475569;padding:6px 2px}
+    .ma2-load-more-wrap{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0 4px}
+    .ma2-load-more-btn{background:#0f172a;color:#fff;border:1px solid #0f172a;border-radius:9px;padding:8px 18px;font-size:12.5px;font-weight:700;cursor:pointer;transition:.12s}
+    .ma2-load-more-btn:hover{background:#1e293b;border-color:#1e293b}
+    .ma2-rec-toggle{display:inline-flex;align-items:center;gap:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:999px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;user-select:none;white-space:nowrap;transition:.12s}
+    .ma2-rec-toggle:hover{background:#f1f5f9}
+    .ma2-rec-toggle.active{background:#0f172a;color:#fff;border-color:#0f172a}
+    .ma2-rec-toggle input{margin:0;cursor:pointer;accent-color:#16a34a}
+    .ma2-due-tomorrow{background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd}
+    .ma2-due-today{background:#fef3c7;color:#b45309;border:1px solid #fcd34d}
+    .ma2-due-overdue{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5}
     .ma2-grid-2{display:grid;grid-template-columns:1.25fr 1fr;gap:10px}
     .ma2-tbl-wrap{overflow-x:auto}
     .ma2-tbl{width:100%;border-collapse:collapse;font-size:11.5px}
@@ -1368,14 +1398,32 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
     ? monthScoped
     : monthScoped.filter((l) => String(l.city || "").trim() === _metaState.cityFilter);
 
+  const telecallerCountMap = new Map();
+  cityScoped.forEach((l) => {
+    const tc = normalizeTelecallerName(l.telecalling_name || l.assigned_to_email);
+    telecallerCountMap.set(tc, (telecallerCountMap.get(tc) || 0) + 1);
+  });
+  const telecallerEntries = Array.from(telecallerCountMap.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+  const telecallerScoped = _metaState.telecallerFilter === "ALL"
+    ? cityScoped
+    : cityScoped.filter((l) => normalizeTelecallerName(l.telecalling_name || l.assigned_to_email) === _metaState.telecallerFilter);
+
+  const hasRecording = (l) => getPlayableRecordings(getCalls(l)).length > 0;
+  const recordedCountInScope = telecallerScoped.filter(hasRecording).length;
+
+  const recordedScoped = _metaState.recordedOnly
+    ? telecallerScoped.filter(hasRecording)
+    : telecallerScoped;
+
   const q = String(_metaState.search || search || "").trim().toLowerCase();
   const searched = q
-    ? cityScoped.filter((l) =>
+    ? recordedScoped.filter((l) =>
         `${l.external_lead_id || ""} ${l.patient_name || ""} ${l.primary_phone || ""} ${l.city || ""} ${l.treatment || ""} ${l.lead_status || ""} ${l.assigned_to_email || ""} ${l.telecalling_name || ""} ${l.patient_response || ""} ${l.notes || ""}`
           .toLowerCase()
           .includes(q)
       )
-    : cityScoped;
+    : recordedScoped;
 
   // Live counts for exact 7 sections (+ all for Admin)
   const counts = {
@@ -1408,12 +1456,13 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
     } else {
       _metaState.tab = "followup";
     }
-    _metaState.page = 1;
+    _metaState.sort = _metaState.tab === "followup" ? "followup_soon" : "newest";
+    _metaState.visibleLimit = PAGE_SIZE;
   }
   if (lockedBranch && _metaState.tab === "all") _metaState.tab = counts.today > 0 ? "today" : "followup";
 
   // Filter by selected tab
-  const filtered = searched.filter((l) => {
+  const filteredUnsorted = searched.filter((l) => {
     switch (_metaState.tab) {
       case "today": return isTodayLead(l);
       case "followup": return getSectionKeyForLead(l) === "followup";
@@ -1427,13 +1476,55 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
     }
   });
 
-  // Pagination (50/page)
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  if (_metaState.page > totalPages) _metaState.page = totalPages;
-  if (_metaState.page < 1) _metaState.page = 1;
-  const startIdx = (filtered.length === 0) ? 0 : (_metaState.page - 1) * PAGE_SIZE;
-  const endIdx = Math.min(filtered.length, startIdx + PAGE_SIZE);
-  const pageItems = filtered.slice(startIdx, endIdx);
+  // Sort results
+  const tKey = todayKey();
+  const toTs = (iso) => {
+    if (!iso) return 0;
+    const t = new Date(iso).getTime();
+    return Number.isNaN(t) ? 0 : t;
+  };
+  const followupRank = (l) => {
+    const fKey = localDateKey(l?.next_followup_at);
+    if (!fKey) return 3; // undated last
+    if (fKey > tKey) return 0; // tomorrow / upcoming first (ascending)
+    if (fKey === tKey) return 1; // due today
+    return 2; // overdue (clearly badged)
+  };
+  const activeSort = _metaState.sort || (_metaState.tab === "followup" ? "followup_soon" : "newest");
+  const filtered = filteredUnsorted.slice().sort((a, b) => {
+    if (activeSort === "followup_soon") {
+      const ra = followupRank(a);
+      const rb = followupRank(b);
+      if (ra !== rb) return ra - rb;
+      if (ra === 0) return toTs(a.next_followup_at) - toTs(b.next_followup_at);
+      if (ra === 1) return toTs(a.next_followup_at) - toTs(b.next_followup_at);
+      if (ra === 2) return toTs(b.next_followup_at) - toTs(a.next_followup_at);
+      return toTs(b.created_at) - toTs(a.created_at);
+    }
+    if (activeSort === "oldest") {
+      return (toTs(a.created_at) - toTs(b.created_at)) || (toTs(a.updated_at) - toTs(b.updated_at));
+    }
+    if (activeSort === "name_asc") {
+      const na = String(a.patient_name || "").trim();
+      const nb = String(b.patient_name || "").trim();
+      if (!na && nb) return 1;
+      if (na && !nb) return -1;
+      return na.localeCompare(nb, "en-IN", { sensitivity: "base" });
+    }
+    if (activeSort === "most_calls") {
+      const diff = getCalls(b).length - getCalls(a).length;
+      if (diff !== 0) return diff;
+      return toTs(b.created_at) - toTs(a.created_at);
+    }
+    // newest (default)
+    return (toTs(b.created_at) - toTs(a.created_at)) || (toTs(b.updated_at) - toTs(a.updated_at));
+  });
+
+  // Load More (+50)
+  const visibleLimit = Math.max(PAGE_SIZE, _metaState.visibleLimit || PAGE_SIZE);
+  const endIdx = Math.min(filtered.length, visibleLimit);
+  const remainingCount = Math.max(0, filtered.length - endIdx);
+  const pageItems = filtered.slice(0, endIdx);
 
   const tabs = [
     { id: "today", label: "Today Leads", count: counts.today },
@@ -1505,6 +1596,21 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
           <option value="ALL">📍 All Locations (${monthScoped.length})</option>
           ${cityEntries.map(([c, cnt]) => `<option value="${esc(c)}" ${_metaState.cityFilter === c ? "selected" : ""}>${esc(c)} (${cnt})</option>`).join("")}
         </select>
+        <select id="maTelecallerFilter" class="ma2-select" aria-label="Filter by telecaller">
+          <option value="ALL">👤 All Telecallers (${cityScoped.length})</option>
+          ${telecallerEntries.map(([tc, cnt]) => `<option value="${esc(tc)}" ${_metaState.telecallerFilter === tc ? "selected" : ""}>${esc(tc)} (${cnt})</option>`).join("")}
+        </select>
+        <select id="maSortSelect" class="ma2-select" aria-label="Sort leads">
+          <option value="followup_soon" ${activeSort === "followup_soon" ? "selected" : ""}>Follow-up Soonest — Tomorrow First</option>
+          <option value="newest" ${activeSort === "newest" ? "selected" : ""}>Newest First</option>
+          <option value="oldest" ${activeSort === "oldest" ? "selected" : ""}>Oldest First</option>
+          <option value="name_asc" ${activeSort === "name_asc" ? "selected" : ""}>Name A–Z</option>
+          <option value="most_calls" ${activeSort === "most_calls" ? "selected" : ""}>Most Calls</option>
+        </select>
+        <label class="ma2-rec-toggle ${_metaState.recordedOnly ? "active" : ""}" title="Show only leads that have call recordings">
+          <input type="checkbox" id="maRecordedOnly" ${_metaState.recordedOnly ? "checked" : ""} />
+          <span>🎙 Recorded Only (${recordedCountInScope})</span>
+        </label>
         ${lockedBranch
           ? `<button type="button" class="ma2-btn ma2-btn-sm" id="maToggleImportBtn">📥 Import</button>`
           : ""
@@ -1512,12 +1618,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
       </div>
 
       <div class="ma2-pager">
-        <span>${filtered.length ? `Showing ${startIdx + 1}–${endIdx} of ${filtered.length}` : "Showing 0 of 0"}</span>
-        <div class="ma2-row">
-          <button type="button" class="ma2-btn ma2-btn-sm" id="maPrevPage" ${_metaState.page <= 1 ? "disabled" : ""}>← Prev</button>
-          <span>Page ${_metaState.page} / ${totalPages}</span>
-          <button type="button" class="ma2-btn ma2-btn-sm" id="maNextPage" ${_metaState.page >= totalPages ? "disabled" : ""}>Next →</button>
-        </div>
+        <span><strong>${filtered.length ? `Showing ${endIdx} of ${filtered.length}` : "Showing 0 of 0"}</strong>${_metaState.recordedOnly ? " • Recorded Only" : ""}${_metaState.telecallerFilter !== "ALL" ? ` • ${esc(_metaState.telecallerFilter)}` : ""}</span>
       </div>
 
       <div class="ma2-list">
@@ -1535,6 +1636,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
               const reschedCount = parseRescheduleCount(l.notes);
               const showBusyCb = b === "busy" || _metaState.tab === "busy";
               const busyCbText = l.next_followup_at ? formatShortDate(l.next_followup_at) : (l.next_action || "");
+              const dueBadge = (isFupCard || _metaState.tab === "followup" || activeSort === "followup_soon") ? getFollowupDueBadge(l.next_followup_at) : null;
               return `
                 <div class="ma2-lead" data-lead-id="${esc(l.id)}">
                   <div class="ma2-lead-top">
@@ -1542,6 +1644,7 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
                       <div class="ma2-row" style="gap:6px">
                         <button type="button" class="ma2-lead-name ma2-open-drawer" data-id="${esc(l.id)}">${esc(l.patient_name || "Unnamed Patient")}</button>
                         <span class="ma2-badge ${bucketBadgeClass(b)}">${esc(bucketLabel(b))}</span>
+                        ${dueBadge ? `<span class="ma2-badge ${dueBadge.cls}">${esc(dueBadge.label)}</span>` : ""}
                         <span class="ma2-calls-badge">📞 ${callHist.total} Calls (${callHist.incoming} In • ${callHist.outgoing} Out)</span>
                         ${waMeta.count > 0 ? `<span class="ma2-wa-pill" title="Last sent: ${esc(waMeta.lastLabel || "")}">💬 ${waMeta.count} WA sent</span>` : ""}
                         ${reschedCount > 0 ? `<span class="ma2-resched-pill">Rescheduled: ${reschedCount}</span>` : ""}
@@ -1584,16 +1687,14 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
         }
       </div>
 
-      ${filtered.length > PAGE_SIZE
-        ? `<div class="ma2-pager">
-            <span>Showing ${startIdx + 1}–${endIdx} of ${filtered.length}</span>
-            <div class="ma2-row">
-              <button type="button" class="ma2-btn ma2-btn-sm" id="maPrevPageBot" ${_metaState.page <= 1 ? "disabled" : ""}>← Prev</button>
-              <span>Page ${_metaState.page} / ${totalPages}</span>
-              <button type="button" class="ma2-btn ma2-btn-sm" id="maNextPageBot" ${_metaState.page >= totalPages ? "disabled" : ""}>Next →</button>
-            </div>
+      ${remainingCount > 0
+        ? `<div class="ma2-load-more-wrap">
+            <span style="font-size:12px;color:#64748b">Showing ${endIdx} of ${filtered.length}</span>
+            <button type="button" class="ma2-load-more-btn" id="maLoadMoreBtn">Load ${Math.min(PAGE_SIZE, remainingCount)} More</button>
           </div>`
-        : ""
+        : filtered.length > 0
+          ? `<div class="ma2-pager" style="justify-content:center;color:#64748b">Showing all ${filtered.length} of ${filtered.length}</div>`
+          : ""
       }
 
       ${drawerLead ? renderDrawerModal(drawerLead, getCalls(drawerLead)) : ""}
@@ -1615,7 +1716,8 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
     btn.addEventListener("click", () => {
       _metaState.branchFilter = btn.getAttribute("data-branch") || "ALL";
       _metaState.cityFilter = "ALL";
-      _metaState.page = 1;
+      _metaState.telecallerFilter = "ALL";
+      _metaState.visibleLimit = PAGE_SIZE;
       if (onRefresh) onRefresh(false);
     });
   });
@@ -1623,22 +1725,41 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
   // 7-Section tabs
   bodyEl.querySelectorAll(".ma2-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      _metaState.tab = btn.getAttribute("data-tab") || "followup";
-      _metaState.page = 1;
+      const nextTab = btn.getAttribute("data-tab") || "followup";
+      _metaState.tab = nextTab;
+      _metaState.sort = nextTab === "followup" ? "followup_soon" : "newest";
+      _metaState.visibleLimit = PAGE_SIZE;
       if (onRefresh) onRefresh(false);
     });
   });
 
-  // Month & City filters
+  // Month, City, Telecaller, Sort & Recorded-Only filters
   bodyEl.querySelector("#maMonthFilter")?.addEventListener("change", (e) => {
     _metaState.monthFilter = e.target.value || "ALL";
     _metaState.cityFilter = "ALL";
-    _metaState.page = 1;
+    _metaState.telecallerFilter = "ALL";
+    _metaState.visibleLimit = PAGE_SIZE;
     if (onRefresh) onRefresh(false);
   });
   bodyEl.querySelector("#maCityFilter")?.addEventListener("change", (e) => {
     _metaState.cityFilter = e.target.value || "ALL";
-    _metaState.page = 1;
+    _metaState.telecallerFilter = "ALL";
+    _metaState.visibleLimit = PAGE_SIZE;
+    if (onRefresh) onRefresh(false);
+  });
+  bodyEl.querySelector("#maTelecallerFilter")?.addEventListener("change", (e) => {
+    _metaState.telecallerFilter = e.target.value || "ALL";
+    _metaState.visibleLimit = PAGE_SIZE;
+    if (onRefresh) onRefresh(false);
+  });
+  bodyEl.querySelector("#maSortSelect")?.addEventListener("change", (e) => {
+    _metaState.sort = e.target.value || "newest";
+    _metaState.visibleLimit = PAGE_SIZE;
+    if (onRefresh) onRefresh(false);
+  });
+  bodyEl.querySelector("#maRecordedOnly")?.addEventListener("change", (e) => {
+    _metaState.recordedOnly = Boolean(e.target.checked);
+    _metaState.visibleLimit = PAGE_SIZE;
     if (onRefresh) onRefresh(false);
   });
 
@@ -1647,7 +1768,7 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
   const searchInp = bodyEl.querySelector("#maSearchInput");
   searchInp?.addEventListener("input", (e) => {
     _metaState.search = e.target.value;
-    _metaState.page = 1;
+    _metaState.visibleLimit = PAGE_SIZE;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       if (onRefresh) onRefresh(false);
@@ -1656,23 +1777,21 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
   searchInp?.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       _metaState.search = "";
-      _metaState.page = 1;
+      _metaState.visibleLimit = PAGE_SIZE;
       if (onRefresh) onRefresh(false);
     }
   });
   bodyEl.querySelector("#maSearchClear")?.addEventListener("click", () => {
     _metaState.search = "";
-    _metaState.page = 1;
+    _metaState.visibleLimit = PAGE_SIZE;
     if (onRefresh) onRefresh(false);
   });
 
-  // Pagination
-  const goPrev = () => { if (_metaState.page > 1) { _metaState.page--; if (onRefresh) onRefresh(false); } };
-  const goNext = () => { _metaState.page++; if (onRefresh) onRefresh(false); };
-  bodyEl.querySelector("#maPrevPage")?.addEventListener("click", goPrev);
-  bodyEl.querySelector("#maPrevPageBot")?.addEventListener("click", goPrev);
-  bodyEl.querySelector("#maNextPage")?.addEventListener("click", goNext);
-  bodyEl.querySelector("#maNextPageBot")?.addEventListener("click", goNext);
+  // Load More (+50)
+  bodyEl.querySelector("#maLoadMoreBtn")?.addEventListener("click", () => {
+    _metaState.visibleLimit = (_metaState.visibleLimit || PAGE_SIZE) + PAGE_SIZE;
+    if (onRefresh) onRefresh(false);
+  });
 
   // Importer toggle & run
   bodyEl.querySelector("#maToggleImportBtn")?.addEventListener("click", () => {
@@ -1966,6 +2085,8 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
         notify(`Update failed: ${error.message}`, "error");
         return;
       }
+      // Update in-memory lead so tab switch & counts reflect immediately
+      Object.assign(lead, payload);
       if (qr.remind) {
         await upsertFollowupReminder(lead, qr.status, targetDateIso);
       }
@@ -1976,6 +2097,8 @@ export function bindMetaAdsEvents(bodyEl, { leads = [], calls = [], forcedBranch
       );
       _metaState.drawerLeadId = null;
       _metaState.tab = qr.targetTab;
+      _metaState.sort = qr.targetTab === "followup" ? "followup_soon" : "newest";
+      _metaState.visibleLimit = PAGE_SIZE;
       if (onRefresh) onRefresh(true);
     });
   });
