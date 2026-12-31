@@ -23,6 +23,7 @@ class CallLogSweepWorker(
             return Result.success()
         }
         CallSyncManager.syncPendingCalls(applicationContext)
+        CallSyncManager.backfillUnuploadedRecordings(applicationContext)
         DeviceMessageSyncManager.syncRecentSms(applicationContext)
         DeviceMessageSyncManager.sendHeartbeat(applicationContext)
         try {

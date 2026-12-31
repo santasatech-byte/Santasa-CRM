@@ -11,8 +11,8 @@ android {
         applicationId = "com.santasa.callsync"
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.6.5"
+        versionCode = 14
+        versionName = "1.6.6"
     }
 
     signingConfigs {

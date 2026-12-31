@@ -16,7 +16,11 @@ import androidx.work.workDataOf
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.time.OffsetDateTime
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -26,9 +30,12 @@ object CallSyncManager {
     private const val OVERLAP_WINDOW_MS = 60_000L
     private const val INITIAL_LOOKBACK_MS = 15 * 60_000L
     private const val MAX_LOOKBACK_MS = 24 * 60 * 60_000L
+    private const val BACKFILL_LOOKBACK_MS = 72 * 60 * 60_000L
+    private const val BACKFILL_LIMIT = 30
     private const val WAKE_LOCK_TIMEOUT_MS = 30_000L
 
     private val syncLock = ReentrantLock()
+    private val backfillLock = ReentrantLock()
 
     private data class CallRecord(
         val rowId: Long,
@@ -209,6 +216,100 @@ object CallSyncManager {
         }
     }
 
+    fun backfillUnuploadedRecordings(context: Context) {
+        val appContext = context.applicationContext
+        if (!SyncConfig.isLoggedIn(appContext)) {
+            return
+        }
+        if (!backfillLock.tryLock()) {
+            return
+        }
+
+        try {
+            val hospitalId = SyncConfig.getHospitalId(appContext)
+            val hospitalCode = SyncConfig.getHospitalCode(appContext)
+            val sinceIso = DeviceMessageSyncManager.formatIsoUtc(
+                System.currentTimeMillis() - BACKFILL_LOOKBACK_MS
+            )
+            val encodedHospitalId = URLEncoder.encode(hospitalId, "UTF-8")
+            val encodedSinceIso = URLEncoder.encode(sinceIso, "UTF-8")
+            val url = "${SyncConfig.SUPABASE_URL}/rest/v1/calls" +
+                "?select=id,phone_number,duration,started_at,created_at,recording_status,recording_url" +
+                "&hospital_id=eq.$encodedHospitalId" +
+                "&duration=gt.0" +
+                "&recording_url=is.null" +
+                "&recording_status=in.(PENDING,NONE)" +
+                "&created_at=gte.$encodedSinceIso" +
+                "&order=created_at.desc" +
+                "&limit=$BACKFILL_LIMIT"
+
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("apikey", SyncConfig.SUPABASE_ANON_KEY)
+                .addHeader("Authorization", "Bearer ${SyncConfig.SUPABASE_ANON_KEY}")
+                .addHeader("Accept", "application/json")
+                .get()
+                .build()
+
+            SyncConfig.httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    SyncConfig.appendLog(appContext, "Backfill query HTTP ${response.code}")
+                    return
+                }
+
+                val arr = JSONArray(body)
+                var enqueued = 0
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val recStatus = obj.optString("recording_status", "").uppercase(Locale.US)
+                    if (recStatus != "PENDING" && recStatus != "NONE") continue
+                    if (!obj.isNull("recording_url") && obj.optString("recording_url", "").isNotBlank()) {
+                        continue
+                    }
+
+                    val callId = obj.optString("id", "").trim()
+                    val durationSec = obj.optLong("duration", 0L)
+                    val phone10 = obj.optString("phone_number", "")
+                        .filter { it.isDigit() }
+                        .takeLast(10)
+                    if (callId.isBlank() || durationSec <= 0L || phone10.length < 10) continue
+
+                    val rawTs = obj.optString("started_at", "")
+                        .ifBlank { obj.optString("created_at", "") }
+                    val callDateMs = parseIsoToEpochMs(rawTs) ?: continue
+
+                    enqueueRecordingUpload(
+                        appContext,
+                        callId,
+                        phone10,
+                        hospitalCode,
+                        callDateMs,
+                        durationSec
+                    )
+                    enqueued++
+                }
+
+                if (enqueued > 0) {
+                    SyncConfig.appendLog(appContext, "Backfill enqueued $enqueued unuploaded recording(s)")
+                }
+            }
+        } catch (e: Exception) {
+            SyncConfig.appendLog(appContext, "Backfill error: ${e.message}")
+        } finally {
+            backfillLock.unlock()
+        }
+    }
+
+    private fun parseIsoToEpochMs(raw: String): Long? {
+        if (raw.isBlank()) return null
+        return try {
+            OffsetDateTime.parse(raw.trim()).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun enqueueRecordingUpload(
         context: Context,
         callId: String,
@@ -237,7 +338,7 @@ object CallSyncManager {
             .build()
 
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            "upload_$callId",
+            "rec_upload_$callId",
             ExistingWorkPolicy.KEEP,
             request
         )

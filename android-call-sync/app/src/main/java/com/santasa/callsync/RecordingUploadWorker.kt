@@ -14,6 +14,7 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.Locale
 
 class RecordingUploadWorker(
@@ -56,13 +57,45 @@ class RecordingUploadWorker(
             }
         }
 
+        // Atomically claim mediaId BEFORE sleeping/uploading so parallel workers cannot grab the same file
+        if (!SyncConfig.tryClaimMedia(applicationContext, match.mediaId, callId)) {
+            return if (runAttemptCount < MAX_ATTEMPTS) {
+                SyncConfig.appendLog(applicationContext, "Media ${match.mediaId} already claimed; retrying $phone10")
+                Result.retry()
+            } else {
+                SyncConfig.appendLog(applicationContext, "Media ${match.mediaId} claimed by another call; skipping $phone10")
+                Result.success()
+            }
+        }
+
         // Wait briefly and verify file size is stable ONLY when both reads return valid positive sizes
         val initialSize = queryCurrentSize(match.uri)
         try { Thread.sleep(1500L) } catch (_: InterruptedException) {}
         val stableSize = queryCurrentSize(match.uri)
         if (initialSize > 0L && stableSize > 0L && stableSize != initialSize && runAttemptCount < MAX_ATTEMPTS) {
+            SyncConfig.releaseMediaClaim(applicationContext, match.mediaId, callId)
             SyncConfig.appendLog(applicationContext, "Recording still finalizing for $phone10; retrying")
             return Result.retry()
+        }
+
+        // Compute content SHA-256 to prevent duplicate uploads of identical audio bytes across calls/numbers
+        val contentHash = computeSha256(match.uri)
+        if (contentHash == null) {
+            SyncConfig.releaseMediaClaim(applicationContext, match.mediaId, callId)
+            return if (runAttemptCount < MAX_ATTEMPTS) {
+                SyncConfig.appendLog(applicationContext, "Unable to hash recording for $phone10; retrying")
+                Result.retry()
+            } else {
+                SyncConfig.appendLog(applicationContext, "Failed to read recording for hashing: $phone10")
+                Result.failure()
+            }
+        }
+        if (SyncConfig.isContentHashClaimedByOther(applicationContext, contentHash, callId) ||
+            !SyncConfig.tryClaimContentHash(applicationContext, contentHash, callId)
+        ) {
+            SyncConfig.releaseMediaClaim(applicationContext, match.mediaId, callId)
+            SyncConfig.appendLog(applicationContext, "Duplicate audio hash skipped for $phone10 (mediaId=${match.mediaId})")
+            return Result.success()
         }
 
         val epochSec = callDateMs / 1000L
@@ -104,9 +137,12 @@ class RecordingUploadWorker(
             SyncConfig.httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     SyncConfig.markMediaClaimed(applicationContext, match.mediaId, callId)
+                    SyncConfig.markContentHashClaimed(applicationContext, contentHash, callId)
                     SyncConfig.appendLog(applicationContext, "Uploaded recording: $objectPath")
                     Result.success()
                 } else {
+                    SyncConfig.releaseMediaClaim(applicationContext, match.mediaId, callId)
+                    SyncConfig.releaseContentHashClaim(applicationContext, contentHash, callId)
                     val err = response.body?.string().orEmpty()
                     SyncConfig.appendLog(applicationContext, "Upload HTTP ${response.code}: $err")
                     if (response.code in 500..599 && runAttemptCount < MAX_ATTEMPTS) {
@@ -117,6 +153,8 @@ class RecordingUploadWorker(
                 }
             }
         } catch (e: Exception) {
+            SyncConfig.releaseMediaClaim(applicationContext, match.mediaId, callId)
+            SyncConfig.releaseContentHashClaim(applicationContext, contentHash, callId)
             SyncConfig.appendLog(applicationContext, "Upload error: ${e.message}")
             if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
         }
@@ -152,13 +190,13 @@ class RecordingUploadWorker(
         @Suppress("DEPRECATION")
         projection.add(MediaStore.Audio.Media.DATA)
 
-        // ponytail: lookback 30m only for phone-matched filenames; strict window prevents cross-call overlap
+        // Tightened window prevents unrecorded calls from stealing an earlier/later call's recording
+        val fallbackMinSec = minEpochSec - 120L
+        val fallbackMaxSec = maxEpochSec + 300L
         val selection = "${MediaStore.Audio.Media.DATE_MODIFIED} >= ? AND ${MediaStore.Audio.Media.SIZE} > 0"
-        val selectionArgs = arrayOf((minEpochSec - 1800L).toString())
+        val selectionArgs = arrayOf(fallbackMinSec.toString())
 
         val candidates = mutableListOf<ScoredCandidate>()
-        val fallbackMinSec = minEpochSec - 300L
-        val fallbackMaxSec = maxEpochSec + 1800L
         val phoneRegex = Regex("\\d{10,}")
 
         applicationContext.contentResolver.query(
@@ -218,8 +256,9 @@ class RecordingUploadWorker(
                 } else {
                     Long.MAX_VALUE / 2
                 }
-                // Reject obvious duration mismatch (>20s off) when not explicitly phone-matched
-                if (!matchesPhoneInName && recDurSec > 0L && callDurationSec > 0L && durDiff > 20L) {
+                // Enforce duration tolerance even when filename matches the phone number
+                val maxAllowedDurDiff = if (matchesPhoneInName) 25L else 20L
+                if (recDurSec > 0L && callDurationSec > 0L && durDiff > maxAllowedDurDiff) {
                     continue
                 }
 
@@ -246,6 +285,24 @@ class RecordingUploadWorker(
                 .thenBy { it.durationDiffSec }
                 .thenBy { it.timeDiffSec }
         )?.match
+    }
+
+    private fun computeSha256(uri: Uri): String? {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(8192)
+            val input = applicationContext.contentResolver.openInputStream(uri) ?: return null
+            input.use { stream ->
+                var read = stream.read(buffer)
+                while (read != -1) {
+                    digest.update(buffer, 0, read)
+                    read = stream.read(buffer)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun queryCurrentSize(uri: Uri): Long {
@@ -297,19 +354,29 @@ class RecordingUploadWorker(
         const val KEY_CALL_DATE_MS = "call_date_ms"
         const val KEY_DURATION_SEC = "duration_sec"
 
-        private const val MAX_ATTEMPTS = 12
+        private const val MAX_ATTEMPTS = 15
 
         private val OEM_PATH_MARKERS = listOf(
             "recordings/call",
+            "recordings/call recordings",
             "call recordings",
             "call_rec",
+            "call_record",
             "call_recording",
+            "callrecord",
             "callrec",
             "record/call",
+            "record/callrecording",
             "recordings/record",
             "callrecordings",
             "sound_recorder/call",
-            "miui/sound_recorder"
+            "sound_recorder/call_rec",
+            "soundrecorder/call",
+            "miui/sound_recorder",
+            "coloros/record",
+            "oplus/record",
+            "sounds/call",
+            "voice recorder/call"
         )
     }
 }

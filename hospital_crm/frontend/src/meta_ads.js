@@ -154,6 +154,25 @@ function formatShortDate(iso) {
   return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
+function formatShortDateTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+function formatCallDuration(sec) {
+  const n = Math.max(0, Math.round(Number(sec || 0)));
+  if (n >= 60) return `${Math.floor(n / 60)}m ${n % 60}s`;
+  return `${n}s`;
+}
+
 function csvCell(v) {
   const s = String(v ?? "");
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -280,6 +299,30 @@ function buildCallsMapByPhone(calls = []) {
     map.get(key).push(c);
   });
   return map;
+}
+
+function isPlayableRecordingUrl(url) {
+  return Boolean(url && String(url).trim().startsWith("http"));
+}
+
+function getPlayableRecordings(callList = []) {
+  const sorted = callList
+    .filter((c) => isPlayableRecordingUrl(c?.recording_url))
+    .slice()
+    .sort((a, b) => {
+      const ta = new Date(a?.started_at || a?.created_at || a?.updated_at || 0).getTime();
+      const tb = new Date(b?.started_at || b?.created_at || b?.updated_at || 0).getTime();
+      return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+    });
+  const seen = new Set();
+  const deduped = [];
+  for (const c of sorted) {
+    const exactUrl = String(c.recording_url).trim();
+    if (seen.has(exactUrl)) continue;
+    seen.add(exactUrl);
+    deduped.push(c);
+  }
+  return deduped;
 }
 
 export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forcedBranch = null } = {}) {
@@ -410,15 +453,20 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
   const cardsHtml = displayed.length
     ? displayed.slice(0, 100).map((l) => {
         const lc = getCalls(l);
-        const recCall = lc.find((c) => Boolean(c.recording_url));
+        const inCount = lc.filter((c) => String(c?.direction || "").toLowerCase().includes("in")).length;
+        const outCount = lc.filter((c) => String(c?.direction || "").toLowerCase().includes("out")).length;
+        const playableRecs = getPlayableRecordings(lc);
         const p10 = core10(l.primary_phone || l.normalized_phone);
         const hCode = String(l.hospital_code || "SMH").toUpperCase();
         const ageMins = l.created_at ? Math.max(0, Math.round((Date.now() - new Date(l.created_at).getTime()) / 60000)) : 0;
+        const callCountLabel = lc.length === 1
+          ? `1 Call (${inCount} In • ${outCount} Out)`
+          : `${lc.length} Calls (${inCount} In • ${outCount} Out)`;
         const slaTag = lc.length === 0 && !isConvertedLead(l)
           ? ageMins > 15
             ? `<span class="pt-status-badge pt-status-noreply">🔥 Uncalled</span>`
             : `<span class="badge-pill in-progress">⏱ New (${ageMins}m)</span>`
-          : `<span class="badge-pill completed">📞 ${lc.length} call${lc.length === 1 ? "" : "s"}</span>`;
+          : `<span class="badge-pill completed">📞 ${callCountLabel}</span>`;
         const bKey = classifyLeadBucket(l);
         const bText = bucketLabel(bKey);
         const remTabTarget = bKey === "converted" ? "completed" : isBookedLead(l) ? "appointment" : "followup";
@@ -483,14 +531,26 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
             ${intakeSnippet ? `<div><span class="ma-note-k">Clinical Intake:</span> ${esc(intakeSnippet.replace("[Intake]", "").trim())}</div>` : ""}
           </div>` : ""}
 
-          ${recCall ? `
-          <div class="ma-audio-box">
-            <div class="ma-audio-meta">
-              <span class="ma-audio-icon">🎙</span>
-              <span>Call Recording</span>
-              <span class="ma-audio-dur">${Number(recCall.duration || 0)}s</span>
-            </div>
-            <audio class="sar-audio-player ma-audio-el" controls preload="none" src="${esc(recCall.recording_url)}"></audio>
+          ${playableRecs.length ? `
+          <div class="ma-audio-list">
+            ${playableRecs.map((rec) => {
+              const dirLow = String(rec?.direction || "").toLowerCase();
+              const dirLabel = dirLow.includes("out") ? "Out" : dirLow.includes("in") ? "In" : "Call";
+              const dirClass = dirLow.includes("out") ? "ma-rec-out" : "ma-rec-in";
+              const recTime = formatShortDateTime(rec?.started_at || rec?.created_at || rec?.updated_at);
+              const recDur = formatCallDuration(rec?.duration);
+              const recUrl = String(rec.recording_url).trim();
+              return `
+            <div class="ma-audio-box">
+              <div class="ma-audio-meta">
+                <span class="ma-audio-icon">🎙</span>
+                <span class="ma-rec-dir ${dirClass}">${esc(dirLabel)}</span>
+                <span class="ma-rec-time">${esc(recTime)}</span>
+                <span class="ma-audio-dur">${esc(recDur)}</span>
+              </div>
+              <audio class="sar-audio-player ma-audio-el" controls preload="none" src="${esc(recUrl)}"></audio>
+            </div>`;
+            }).join("")}
           </div>` : ""}
 
           <div class="ma-actions">
@@ -690,13 +750,19 @@ export function renderMetaAdsPanel({ leads = [], calls = [], search = "", forced
         border-radius: 10px; padding: 7px 10px; margin-top: 9px;
       }
       .ma-note-k { font-weight: 700; color: #92400e; }
+      .ma-audio-list { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
       .ma-audio-box {
         margin-top: 9px; padding: 8px 11px; border-radius: 10px;
         background: linear-gradient(90deg, #f0fdfa, #f8fafc);
         border: 1px solid #99f6e4;
         display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
       }
-      .ma-audio-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: #0f766e; white-space: nowrap; }
+      .ma-audio-list .ma-audio-box { margin-top: 0; }
+      .ma-audio-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: #0f766e; white-space: nowrap; flex-wrap: wrap; }
+      .ma-rec-dir { padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+      .ma-rec-in { background: #dcfce7; color: #166534; }
+      .ma-rec-out { background: #dbeafe; color: #1e40af; }
+      .ma-rec-time { color: #334155; font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; }
       .ma-audio-dur { background: #ccfbf1; color: #115e59; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
       .ma-audio-el { height: 30px; flex: 1; min-width: 190px; max-width: 320px; }
       .ma-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 11px; }

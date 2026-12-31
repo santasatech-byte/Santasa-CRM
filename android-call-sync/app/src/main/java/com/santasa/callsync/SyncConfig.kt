@@ -40,12 +40,14 @@ object SyncConfig {
     private const val KEY_SYNCED_CALL_KEYS = "synced_call_keys"
     private const val KEY_SYNCED_MSG_KEYS = "synced_msg_keys"
     private const val KEY_CLAIMED_MEDIA_IDS = "claimed_media_ids"
+    private const val KEY_CLAIMED_CONTENT_HASHES = "claimed_content_hashes"
     private const val KEY_FALLBACK_DEVICE_ID = "fallback_device_id"
     private const val KEY_LOGS = "recent_logs"
     private const val MAX_LOG_LINES = 40
     private const val MAX_SYNCED_KEYS = 200
     private const val MAX_MSG_KEYS = 400
     private const val MAX_CLAIMED_MEDIA = 400
+    private const val MAX_CLAIMED_HASHES = 400
 
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -221,6 +223,131 @@ object SyncConfig {
     fun markMediaClaimed(context: Context, mediaId: Long, callId: String) {
         if (mediaId <= 0L || callId.isBlank()) return
         markKeySynced(context, KEY_CLAIMED_MEDIA_IDS, "$mediaId:$callId", MAX_CLAIMED_MEDIA)
+    }
+
+    @Synchronized
+    fun tryClaimMedia(context: Context, mediaId: Long, callId: String): Boolean {
+        if (mediaId <= 0L || callId.isBlank()) return false
+        return tryClaimPrefixedKey(
+            context,
+            KEY_CLAIMED_MEDIA_IDS,
+            "$mediaId:",
+            callId,
+            MAX_CLAIMED_MEDIA
+        )
+    }
+
+    @Synchronized
+    fun releaseMediaClaim(context: Context, mediaId: Long, callId: String) {
+        if (mediaId <= 0L || callId.isBlank()) return
+        removeKeySynced(context, KEY_CLAIMED_MEDIA_IDS, "$mediaId:$callId")
+    }
+
+    @Synchronized
+    fun isContentHashClaimedByOther(context: Context, hashHex: String, callId: String): Boolean {
+        if (hashHex.isBlank()) return false
+        val normalized = hashHex.lowercase(Locale.US)
+        val raw = prefs(context).getString(KEY_CLAIMED_CONTENT_HASHES, null) ?: return false
+        val prefix = "$normalized:"
+        return try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val entry = arr.optString(i)
+                if (entry.startsWith(prefix)) {
+                    return entry.substringAfter(':') != callId
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    fun markContentHashClaimed(context: Context, hashHex: String, callId: String) {
+        if (hashHex.isBlank() || callId.isBlank()) return
+        val normalized = hashHex.lowercase(Locale.US)
+        markKeySynced(context, KEY_CLAIMED_CONTENT_HASHES, "$normalized:$callId", MAX_CLAIMED_HASHES)
+    }
+
+    @Synchronized
+    fun tryClaimContentHash(context: Context, hashHex: String, callId: String): Boolean {
+        if (hashHex.isBlank() || callId.isBlank()) return false
+        val normalized = hashHex.lowercase(Locale.US)
+        return tryClaimPrefixedKey(
+            context,
+            KEY_CLAIMED_CONTENT_HASHES,
+            "$normalized:",
+            callId,
+            MAX_CLAIMED_HASHES
+        )
+    }
+
+    @Synchronized
+    fun releaseContentHashClaim(context: Context, hashHex: String, callId: String) {
+        if (hashHex.isBlank() || callId.isBlank()) return
+        val normalized = hashHex.lowercase(Locale.US)
+        removeKeySynced(context, KEY_CLAIMED_CONTENT_HASHES, "$normalized:$callId")
+    }
+
+    private fun tryClaimPrefixedKey(
+        context: Context,
+        prefsKey: String,
+        prefix: String,
+        owner: String,
+        maxKeys: Int
+    ): Boolean {
+        val targetEntry = "$prefix$owner"
+        val list = mutableListOf<String>()
+        val raw = prefs(context).getString(prefsKey, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i)
+                    if (item.isBlank()) continue
+                    if (item.startsWith(prefix)) {
+                        val existingOwner = item.substringAfter(':')
+                        if (existingOwner != owner) {
+                            return false
+                        }
+                        continue
+                    }
+                    list.add(item)
+                }
+            } catch (_: Exception) {
+                // Ignore malformed cache and rebuild
+            }
+        }
+        list.add(targetEntry)
+        val trimmed = if (list.size > maxKeys) list.takeLast(maxKeys) else list
+        val out = JSONArray()
+        trimmed.forEach { out.put(it) }
+        prefs(context).edit().putString(prefsKey, out.toString()).commit()
+        return true
+    }
+
+    private fun removeKeySynced(context: Context, prefsKey: String, key: String) {
+        val raw = prefs(context).getString(prefsKey, null) ?: return
+        val list = mutableListOf<String>()
+        var changed = false
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i)
+                if (item == key) {
+                    changed = true
+                } else if (item.isNotBlank()) {
+                    list.add(item)
+                }
+            }
+        } catch (_: Exception) {
+            return
+        }
+        if (!changed) return
+        val out = JSONArray()
+        list.forEach { out.put(it) }
+        prefs(context).edit().putString(prefsKey, out.toString()).commit()
     }
 
     private fun isKeySynced(context: Context, prefsKey: String, key: String): Boolean {
