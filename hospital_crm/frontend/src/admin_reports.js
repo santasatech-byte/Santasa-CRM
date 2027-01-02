@@ -909,6 +909,18 @@ function filterByScopeAndSearch(items, getPhoneOrText) {
   });
 }
 
+function getDeviceDisplayName(hb) {
+  if (!hb) return "Executive Phone";
+  const emailLow = String(hb.executive_email || "").trim().toLowerCase();
+  if (emailLow) {
+    const matched = (Array.isArray(_state.data?.staff) ? _state.data.staff : []).find(
+      (s) => String(s.email || "").trim().toLowerCase() === emailLow
+    );
+    if (matched?.full_name) return String(matched.full_name).trim();
+  }
+  return hb.desk_label || hb.device_id || "Executive Phone";
+}
+
 function getUnifiedDeviceHeartbeat(deviceId = _state.unifiedDevice) {
   if (!deviceId || deviceId === "ALL") return null;
   const hbs = Array.isArray(_state.data?.deviceHeartbeats) ? _state.data.deviceHeartbeats : [];
@@ -1706,7 +1718,7 @@ function renderPhoneTrackerPanel() {
           return `
             <div style="background:#fff;border:1px solid ${online ? "#bbf7d0" : "#fecaca"};border-left:4px solid ${online ? "#16a34a" : "#dc2626"};border-radius:10px;padding:10px 12px;font-size:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px;flex-wrap:wrap;">
-                <div><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span> <strong>${escapeHtml(hb.desk_label || hb.device_id)}</strong></div>
+                <div><span class="tenant-pill ${meta.badgeClass}">${meta.code}</span> <strong>${escapeHtml(getDeviceDisplayName(hb))}</strong></div>
                 <div style="display:flex;gap:4px;align-items:center;">
                   <span class="badge-pill ${isLoggedIn ? "converted" : "invalid"}">${isLoggedIn ? "🔐 Logged In" : "🔓 Logged Out"}</span>
                   <span class="badge-pill ${online ? "completed" : "invalid"}">${online ? "🟢 Online" : `🔴 Offline (${minsAgo}m)`}</span>
@@ -2125,7 +2137,7 @@ function renderNetworkOverviewPanel() {
         key,
         hospitalCode: code,
         deviceId: hb.device_id,
-        deskLabel: hb.desk_label || hb.device_id,
+        deskLabel: getDeviceDisplayName(hb),
         email: hb.executive_email || "",
         hb,
       });
@@ -2457,7 +2469,7 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
     `<option value="ALL" ${_state.unifiedDevice === "ALL" ? "selected" : ""}>📱 All Mobiles</option>`,
     ...scopedHbs.map((hb) => {
       const id = String(hb.device_id || "").trim();
-      const label = hb.desk_label || (id ? id.slice(0, 8) : "Phone");
+      const label = getDeviceDisplayName(hb) || (id ? id.slice(0, 8) : "Phone");
       const code = resolveHospitalCode(hb);
       return `<option value="${escapeHtml(id)}" ${_state.unifiedDevice === id ? "selected" : ""}>${escapeHtml(label)} (${code})</option>`;
     }),
@@ -2915,6 +2927,11 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       if (error || !data?.ok) {
         notify(error?.message || data?.error || "Failed to update user", "error");
         return;
+      }
+      // Keep device_heartbeats.desk_label synced with renamed profile name
+      const editedEmail = String(data.email || bodyEl.querySelector("#inpUsrEditEmail")?.value || "").trim();
+      if (editedEmail) {
+        await supabase.from("device_heartbeats").update({ desk_label: name }).ilike("executive_email", editedEmail);
       }
       notify(`Updated ${data.full_name} (${data.hospital_code})`, "success");
       renderUnifiedAdminCenter(root, { force: true });
