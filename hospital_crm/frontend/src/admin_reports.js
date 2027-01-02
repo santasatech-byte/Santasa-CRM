@@ -393,14 +393,6 @@ export async function fetchAdminControlCenterData({ force = false } = {}) {
       _state.data.leads = leadsRes.value.data;
       if (typeof leadsRes.value.count === "number") _state.counts.leads = leadsRes.value.count;
     }
-    try {
-      const fullSantasa = await fetchAllSantasaLeads();
-      if (Array.isArray(fullSantasa) && fullSantasa.length > 0) {
-        _state.data.metaLeads = fullSantasa;
-      }
-    } catch (_err) {
-      // Fallback to _state.data.leads
-    }
     if (callsRes.status === "fulfilled" && !callsRes.value.error && Array.isArray(callsRes.value.data)) {
       _state.data.calls = callsRes.value.data;
       if (typeof callsRes.value.count === "number") _state.counts.calls = callsRes.value.count;
@@ -2424,6 +2416,22 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
   else normalizeUnifiedTab(_state.unifiedTab);
   if (options.scope) _state.unifiedScope = options.scope;
 
+  // Show immediate loading skeleton so Admin never sees a blank white page
+  if (!root.innerHTML.trim() || (!options.silent && !_state.data.loadedAt)) {
+    root.innerHTML = `
+      <div class="sar-wrap">
+        <div class="sar-hero-bar">
+          <div class="sar-hero-brand">🛡 Control Center</div>
+          <div style="font-size:13px;color:#cbd5e1;">Loading live hospitals, phones &amp; recordings…</div>
+        </div>
+        <div class="content-card" style="padding:2.5rem 1.5rem;text-align:center;color:#475569;">
+          <div style="font-size:15px;font-weight:600;margin-bottom:4px;">Fetching real-time network status…</div>
+          <div style="font-size:12.5px;color:#64748b;">Syncing hospitals, connected mobiles, calls &amp; complaints</div>
+        </div>
+      </div>
+    `;
+  }
+
   await fetchAdminControlCenterData({ force: Boolean(options.force) });
 
   const devicePhoneSet = getDeviceCallPhoneSet();
@@ -2576,6 +2584,18 @@ export async function renderUnifiedAdminCenter(containerEl, options = {}) {
       if (_state.leadsSubTab === "leads") {
         bodyEl.innerHTML = subPills + renderUnifiedLeadsPanel();
       } else {
+        // Lazy-load full Santasa Meta Ads dataset only when Admin opens Meta Ads tab
+        if (!_state.data.metaLeads && !_state.metaLeadsLoading) {
+          _state.metaLeadsLoading = true;
+          fetchAllSantasaLeads().then((rows) => {
+            if (Array.isArray(rows) && rows.length > 0) _state.data.metaLeads = rows;
+          }).catch(() => {}).finally(() => {
+            _state.metaLeadsLoading = false;
+            if (_state.unifiedTab === "leads-hub" && _state.leadsSubTab === "meta-ads") {
+              renderUnifiedBody();
+            }
+          });
+        }
         const metaLeadsSource = _state.data.metaLeads || _state.data.leads;
         const metaPhoneSet = getDeviceCallPhoneSet();
         const filteredMetaLeads = _state.unifiedDevice === "ALL"

@@ -4296,44 +4296,37 @@ async function loadAdminDashboardData() {
   refreshBtns.forEach(b => b?.classList.add("spinning"));
 
   try {
-    // 1. Fetch leads across ALL hospitals
-    const { data: leads, error: leadsErr } = await supabase
-      .from("leads")
-      .select("*")
-      .order("updated_at", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false });
-    if (!leadsErr && leads) {
-      adminAllLeads = leads;
+    // Launch Unified Admin Control Center immediately (prevents blank white screen on login)
+    const unifiedPromise = adminActiveSubTab === "reports"
+      ? renderUnifiedAdminCenter("#adminReportsContainer", { scope: adminGlobalScope, force: true })
+      : Promise.resolve();
+
+    // Fetch compact datasets in parallel for legacy overview tabs
+    const [leadsRes, profRes, callsRes] = await Promise.allSettled([
+      supabase.from("leads").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(500),
+      supabase.from("profiles").select("*").order("full_name", { ascending: true }),
+      supabase.from("calls").select("*").order("updated_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(500),
+    ]);
+
+    if (leadsRes.status === "fulfilled" && !leadsRes.value.error && leadsRes.value.data) {
+      adminAllLeads = leadsRes.value.data;
+    }
+    if (profRes.status === "fulfilled" && !profRes.value.error && profRes.value.data) {
+      adminAllStaff = profRes.value.data;
+    }
+    if (callsRes.status === "fulfilled" && !callsRes.value.error && callsRes.value.data) {
+      adminAllCalls = callsRes.value.data;
     }
 
-    // 2. Fetch all staff profiles
-    const { data: profiles, error: profErr } = await supabase
-      .from("profiles")
-      .select("*")
-      .order("full_name", { ascending: true });
-    if (!profErr && profiles) {
-      adminAllStaff = profiles;
+    // Render legacy tabs only when not in admin-only-mode (they are CSS-hidden in admin-only-mode)
+    if (!document.body?.classList.contains("admin-only-mode")) {
+      renderAdminOverview();
+      renderAdminStaff();
+      renderAdminLeads();
+      renderAdminTelephony();
     }
-
-    // 3. Fetch all calls
-    const { data: calls, error: callsErr } = await supabase
-      .from("calls")
-      .select("*")
-      .order("updated_at", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false });
-    if (!callsErr && calls) {
-      adminAllCalls = calls;
-    }
-
-    // Render all views
-    renderAdminOverview();
-    renderAdminStaff();
-    renderAdminLeads();
-    renderAdminTelephony();
     setAdminData({ leads: adminAllLeads, calls: adminAllCalls, staff: adminAllStaff });
-    if (adminActiveSubTab === "reports") {
-      renderUnifiedAdminCenter("#adminReportsContainer", { scope: adminGlobalScope, force: true });
-    }
+    await unifiedPromise;
   } catch (err) {
     console.error("Admin dashboard data load error:", err);
     showToast("Error loading administrative data: " + err.message, "error");
